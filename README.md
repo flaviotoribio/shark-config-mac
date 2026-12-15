@@ -4,6 +4,8 @@ A native macOS app and command-line tool for the settings of Attack Shark mice: 
 
 This is an independent project, not affiliated with Attack Shark.
 
+<img src="Support/Screenshots/demo.webp" width="903" alt="A tour of the app: Overview, DPI, Buttons with the function menu and the macro editor, Lighting, Power &amp; Sensor, Device Info and Raw Data">
+
 ## Install
 
 Download `Shark-Config-<version>.zip` from the [releases page](https://github.com/flaviotoribio/shark-config-mac/releases), unzip it and move Shark Config to Applications. It runs on macOS 14 or later, on Apple silicon and Intel Macs.
@@ -64,3 +66,7 @@ make [run|demo|test|install|release|icon|clean]
 Plain `make` builds `build/Shark Config.app` and `build/sharkctl`. `make demo` opens the app with sample data, no mouse needed. The first time the app runs, macOS may ask for Input Monitoring permission.
 
 To release: set the version in `Sources/SharkKit/Version.swift`, commit, then push a tag with the same number (`v0.1.0`). GitHub builds and publishes the zips. `make release` builds the same files locally into `build/release`.
+
+## License
+
+[MIT](LICENSE)
