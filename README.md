@@ -1,5 +1,10 @@
 # Shark Config
 
+[![Release](https://img.shields.io/github/v/release/flaviotoribio/shark-config-mac)](https://github.com/flaviotoribio/shark-config-mac/releases/latest)
+[![Tests](https://github.com/flaviotoribio/shark-config-mac/actions/workflows/test.yml/badge.svg)](https://github.com/flaviotoribio/shark-config-mac/actions/workflows/test.yml)
+[![macOS 14+](https://img.shields.io/badge/macOS-14%2B-blue)](#install)
+[![License: MIT](https://img.shields.io/github/license/flaviotoribio/shark-config-mac)](LICENSE)
+
 A native macOS app and command-line tool for the settings of Attack Shark mice: the R1 it was written for, and 17 other models that share its protocol (X1, X3, X6, X8, X11, G3 and V3 series, V6). Everything it changes is stored in the mouse, so the app does not need to stay open.
 
 This is an independent project, not affiliated with Attack Shark.
