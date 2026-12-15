@@ -103,6 +103,15 @@ public final class MouseConnection: @unchecked Sendable {
         queue.sync { (try? read(.profiles)).flatMap(ProfileSettings.init(report:))?.current ?? 1 }
     }
 
+    /// Reads the version report to tell an older unit from the model whose identifiers it
+    /// carries. Returns `model` if the report cannot be read
+    public func refine(_ model: KnownModel) -> KnownModel {
+        queue.sync {
+            guard let report = try? read(.version) else { return model }
+            return model.refined(byVersionReport: report)
+        }
+    }
+
     /// Blocks for about a second; call it off the main thread
     public func readAll(for model: KnownModel, profile: Int = 1) throws -> RawReports {
         try queue.sync {

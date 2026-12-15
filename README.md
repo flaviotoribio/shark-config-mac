@@ -5,7 +5,7 @@
 [![macOS 14+](https://img.shields.io/badge/macOS-14%2B-blue)](#install)
 [![License: MIT](https://img.shields.io/github/license/flaviotoribio/shark-config-mac)](LICENSE)
 
-A native macOS app and command-line tool for the settings of Attack Shark mice: the R1 it was written for, and 17 other models that share its protocol (X1, X3, X6, X8, X11, G3 and V3 series, V6). Everything it changes is stored in the mouse, so the app does not need to stay open.
+A native macOS app and command-line tool for the settings of Attack Shark mice: the R1 it was written for, and 17 other models that share its protocol (X1, X3, X6, X8, X11, G3 and V3 series, V5 SE, V6). Everything it changes is stored in the mouse, so the app does not need to stay open.
 
 This is an independent project, not affiliated with Attack Shark.
 
@@ -43,18 +43,19 @@ The app is not signed with an Apple developer certificate, so macOS blocks it th
 | R1 | 18000 | to 1000 Hz | ✓ | ✓ | ✓ | ✓ | |
 | X11 | 22000 | to 1000 Hz | ✓ | ✓ | ✓ | ✓ | |
 | X11 Pro | 24000 | to 1000 Hz, plus a receiver rate | ✓ | ✓ | ✓ | ✓ | |
-| X11 SE | 24000 | to 1000 Hz | ✓ | ✓ | ✓ | ✓ | |
+| X11 SE, V5 SE | 24000 | to 1000 Hz | ✓ | ✓ | ✓ | ✓ | |
 | X8 SE, G3, G3 Pro, V3, V3 Pro, V6 | 25000 | to 1000 Hz | ✓ | ✓ | ✓ | ✓ | |
 | X3, X6 | 26000 | to 1000 Hz | ✓ | ✓ | ✓ | ✓ | motion sync |
 | X3 Pro | 26000 | to 8000 Hz | ✓ | ✓ | ✓ | ✓ | motion sync, lift-off distance |
 | X1, X8 Plus | 40000 | to 1000 Hz | ✓ | ✓ | ✓ | ✓ | motion sync, lift-off distance |
 | X8 Pro | 40000 | to 1000 Hz, plus a receiver rate | ✓ | ✓ | ✓ | ✓ | motion sync, lift-off distance |
 | X3 Max | 42000 | to 1000 Hz | ✓ | ✓ | ✓ | ✓ | motion sync, lift-off distance |
-| 1 model without a known name | 24000 | to 1000 Hz | ✓ | ✓ | ✓ | ✓ | |
 
 Only the R1 has been tested on a real mouse, by cable and through the dongle. The other models are checked against reference values in the unit tests only, so feedback on them is welcome. On models other than the R1 the mouse does not report its button assignments, so the app shows the factory layout plus the changes made since it was connected; the same goes for macros on most models.
 
-Through the dongle the mouse stops answering while it sleeps: move it and try again. Not supported: Bluetooth, firmware updates, and anything specific to the high-speed (4K/8K) receiver.
+Older X3 and X6 units identify themselves as an R1. The app tells them apart by their firmware version report and treats them like the current X3 and X6, with lift-off distance (1 or 2 mm) as an extra sensor option. This is untested: if such a mouse does not answer when its settings are read, the app cannot use it.
+
+Through the dongle the mouse stops answering while it sleeps: move it and try again. Not supported: Bluetooth, firmware updates, and anything specific to the high-speed (4K/8K) receiver. The X3 Pro may answer only through the standard dongle, not by cable.
 
 ## Command-line tool
 

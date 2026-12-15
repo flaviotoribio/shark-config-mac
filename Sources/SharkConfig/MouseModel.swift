@@ -136,11 +136,16 @@ final class MouseModel: ObservableObject {
         phase = .reading
         Task {
             let result = await Task.detached {
-                Result { try mouse.readAll(for: model, profile: mouse.activeProfile()) }
+                Result {
+                    let refined = mouse.refine(model)
+                    return (refined, try mouse.readAll(for: refined, profile: mouse.activeProfile()))
+                }
             }.value
             guard number == readNumber else { return }
             switch result {
-            case .success(let raw): show(raw)
+            case .success(let (refined, raw)):
+                knownModel = refined
+                show(raw)
             case .failure(let error): phase = .failed(error.localizedDescription)
             }
         }

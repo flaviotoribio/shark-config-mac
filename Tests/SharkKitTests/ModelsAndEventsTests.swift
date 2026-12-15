@@ -35,12 +35,45 @@ final class KnownModelTests: XCTestCase {
         XCTAssertNil(byProduct)
     }
 
-    func testModelWithoutAProductNameIsCalledByItsNumber() {
-        let unnamed = model(slot: 9)
+    func testVersionReportRevealsAnOlderUnitBehindTheR1Identifiers() {
+        let r1 = model(slot: 3)
+        let olderX6: [UInt8] = [0x0b, 0x08, 0x01, 0x02, 0x81, 0x81, 0x81, 0x81]
+        let olderX3: [UInt8] = [0x0b, 0x08, 0x01, 0x02, 0x80, 0x80, 0x80, 0x80]
+        let realR1: [UInt8] = [0x0b, 0x08, 0x01, 0x07, 0x00, 0x00, 0x00, 0x00]
 
-        let name = unnamed.displayName
+        let names = [olderX6, olderX3, realR1].map { r1.refined(byVersionReport: $0).name }
 
-        XCTAssertEqual(name, "Attack Shark model 9")
+        XCTAssertEqual(names, ["X6 (older version)", "X3 (older version)", "R1"])
+    }
+
+    func testOlderUnitsWorkLikeTheModelInTheirSlotButKeepSensorOptionsApart() {
+        for unit in KnownModel.olderUnits {
+            let current = model(slot: unit.slot)
+
+            let refinedAgain = unit.refined(byVersionReport: [])
+
+            XCTAssertEqual(refinedAgain, unit)
+            XCTAssertEqual(unit.dpiEncoding, current.dpiEncoding)
+            XCTAssertEqual(unit.buttonLayout, current.buttonLayout)
+            XCTAssertEqual(unit.sensorLayout, .separate)
+        }
+    }
+
+    func testOtherModelsAreNeverTakenForAnOlderUnit() {
+        let marked: [UInt8] = [0x0b, 0x08, 0x01, 0x02, 0x81, 0x81, 0x81, 0x81]
+
+        let changed = KnownModel.all.filter { $0.refined(byVersionReport: marked) != $0 }.map(\.slot)
+
+        XCTAssertEqual(changed, [3])
+    }
+
+    func testOnlyTheThreeOldestModelsReportBatteryInTenths() {
+        let slots = KnownModel.all.filter(\.batteryInTenths).map(\.slot)
+
+        let fullOnX6 = model(slot: 1).batteryPercent(level: 10)
+
+        XCTAssertEqual(slots, [1, 2, 3])
+        XCTAssertEqual(fullOnX6, 100)
     }
 
     func testLiftOffChoicesExistExactlyWhereTheLayoutStoresOne() {

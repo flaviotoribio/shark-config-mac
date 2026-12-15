@@ -37,11 +37,11 @@ final class Device {
     /// By cable the USB product ID names the model. Behind the dongle it is only known once the
     /// mouse sends a status report
     func identifyModel() throws -> KnownModel {
-        if let model = mouse.wiredModel { return model }
+        if let model = mouse.wiredModel { return mouse.refine(model) }
         wait(upTo: 6) { status.modelID != nil }
         guard let id = status.modelID else { throw ToolError.noMouseBehindDongle }
         guard let model = KnownModel.with(id: id) else { throw ToolError.unknownModel(id) }
-        return model
+        return mouse.refine(model)
     }
 }
 
@@ -67,7 +67,7 @@ extension Device {
     func printBatteryAndModel() {
         printBattery()
         guard let id = reportedModelID else { return }
-        let name = KnownModel.with(id: id)?.displayName ?? "unknown"
+        let name = KnownModel.with(id: id).map(mouse.refine)?.displayName ?? "unknown"
         printRow("Model", "\(name) (id \(hexString([id])))")
     }
 
