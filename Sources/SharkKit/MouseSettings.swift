@@ -1,0 +1,21 @@
+import Foundation
+
+public struct MouseSettings: Equatable, Sendable {
+    public var version: FirmwareVersion?
+    public var polling: Polling?
+    public var lighting: Lighting?
+    public var dpi: DPISettings?
+    public var sensor: SensorOptions?
+    public var buttons: ButtonSettings?
+    public var profiles: ProfileSettings?
+
+    public init(raw: RawReports, model: KnownModel) {
+        version = raw[.version].flatMap(FirmwareVersion.init(report:))
+        polling = raw[.polling].flatMap { Polling(report: $0, scheme: model.polling) }
+        lighting = raw[.lighting].flatMap(Lighting.init(report:))
+        dpi = raw[.dpi].flatMap { DPISettings(report: $0, encoding: model.dpiEncoding) }
+        sensor = raw[.dpi].flatMap { SensorOptions(report: $0, layout: model.sensorLayout) }
+        buttons = raw[.buttons].flatMap(ButtonSettings.init(report:))
+        profiles = raw[.profiles].flatMap(ProfileSettings.init(report:))
+    }
+}

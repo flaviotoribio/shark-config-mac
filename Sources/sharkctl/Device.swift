@@ -1,0 +1,78 @@
+import Foundation
+import SharkKit
+
+/// The mouse or dongle found on USB, and what its status reports have told so far
+final class Device {
+    /// Battery level and model, as the status reports bring them in
+    private final class Status {
+        var battery: Battery?
+        var modelID: UInt8?
+    }
+
+    let mouse: MouseConnection
+    private let monitor = MouseMonitor()
+    private let status = Status()
+
+    init() throws {
+        monitor.onEvent = { [status] _, modelID, event in
+            status.modelID = modelID
+            if case .battery(let level) = event { status.battery = level }
+        }
+        try monitor.start()
+        // Devices already plugged in are announced on the run loop
+        spin(0.3)
+        guard let mouse = monitor.connected.first else { throw MouseError.notFound }
+        self.mouse = mouse
+    }
+
+    /// The battery report arrives about every 2 seconds
+    func battery() -> Battery? {
+        wait(upTo: 5) { status.battery != nil }
+        return status.battery
+    }
+
+    /// The model byte of the status reports, if any has arrived
+    var reportedModelID: UInt8? { status.modelID }
+
+    /// By cable the USB product ID names the model. Behind the dongle it is only known once the
+    /// mouse sends a status report
+    func identifyModel() throws -> KnownModel {
+        if let model = mouse.wiredModel { return model }
+        wait(upTo: 6) { status.modelID != nil }
+        guard let id = status.modelID else { throw ToolError.noMouseBehindDongle }
+        guard let model = KnownModel.with(id: id) else { throw ToolError.unknownModel(id) }
+        return model
+    }
+}
+
+/// Runs the main run loop, which is where device and status callbacks arrive
+private func spin(_ seconds: TimeInterval) {
+    RunLoop.main.run(until: Date().addingTimeInterval(seconds))
+}
+
+private func wait(upTo timeout: TimeInterval, until condition: () -> Bool) {
+    let deadline = Date().addingTimeInterval(timeout)
+    while !condition() && Date() < deadline { spin(0.2) }
+}
+
+// MARK: - Commands that need no settings read
+
+extension Device {
+    func printBattery() {
+        guard let battery = battery() else { return printRow("Battery", "no report received") }
+        let state = battery.isCharging ? "charging" : battery.isFull ? "fully charged" : "on battery"
+        printRow("Battery", "\(battery.percent)% (\(state))")
+    }
+
+    func printBatteryAndModel() {
+        printBattery()
+        guard let id = reportedModelID else { return }
+        let name = KnownModel.with(id: id)?.displayName ?? "unknown"
+        printRow("Model", "\(name) (id \(hexString([id])))")
+    }
+
+    func reconnect() throws {
+        try mouse.reconnect()
+        print("Reconnected \(mouse.name).")
+    }
+}

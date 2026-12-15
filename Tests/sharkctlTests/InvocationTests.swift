@@ -1,0 +1,134 @@
+import SharkKit
+import XCTest
+@testable import sharkctl
+
+final class InvocationTests: XCTestCase {
+    private func command(_ line: String) throws -> Command {
+        try Invocation(arguments: line.split(separator: " ").map(String.init)).command
+    }
+
+    func testNoArgumentsReadsTheSettings() throws {
+        let arguments: [String] = []
+
+        let invocation = try Invocation(arguments: arguments)
+
+        XCTAssertEqual(invocation.command, .read)
+        XCTAssertNil(invocation.profile)
+    }
+
+    func testProfileOptionIsTakenFromAnywhereOnTheLine() throws {
+        let before = ["--profile", "3", "dpi", "1", "800"]
+        let after = ["dpi", "1", "800", "--profile", "3"]
+
+        let invocations = try [before, after].map(Invocation.init(arguments:))
+
+        XCTAssertEqual(invocations.map(\.profile), [3, 3])
+        XCTAssertEqual(invocations.map(\.command), [.dpi(stage: 1, dpi: 800), .dpi(stage: 1, dpi: 800)])
+    }
+
+    func testProfileOptionNeedsANumber() {
+        let lines = ["--profile", "--profile two read"]
+
+        let errors = lines.map { line in thrownError { try self.command(line) } }
+
+        XCTAssertTrue(errors.allSatisfy { $0 is UsageError })
+    }
+
+    func testEachCommandIsRecognized() throws {
+        let expected: [String: Command] = [
+            "help": .help,
+            "--help": .help,
+            "version": .version,
+            "--version": .version,
+            "read": .read,
+            "raw": .raw,
+            "battery": .battery,
+            "reconnect": .reconnect,
+            "polling 500": .polling(hertz: 500, forReceiver: false),
+            "polling receiver 4000": .polling(hertz: 4000, forReceiver: true),
+            "dpi 2 1600": .dpi(stage: 2, dpi: 1600),
+            "dpi rewrite": .dpiRewrite,
+            "power 1 10 4": .power(sleepSteps: 1, deepSleepMinutes: 10, debounceSteps: 4),
+            "sensor on off": .sensor(angleSnap: true, rippleControl: false),
+            "button 7 forward": .button(slot: 7, function: "forward"),
+            "button rewrite": .buttonRewrite,
+            "profile 2": .profile(2),
+            "backup mouse.json": .backup(path: "mouse.json"),
+            "restore mouse.json": .restore(path: "mouse.json"),
+            "reset": .reset,
+            "reset all": .resetAll,
+            "macro 8": .macro(slot: 8),
+        ]
+
+        let parsed = try expected.keys.reduce(into: [String: Command]()) { $0[$1] = try command($1) }
+
+        XCTAssertEqual(parsed, expected)
+    }
+
+    func testMalformedLinesAreUsageErrors() {
+        let lines = [
+            "fly",
+            "read now",
+            "polling",
+            "polling fast",
+            "polling dongle 500",
+            "dpi 1",
+            "dpi one 800",
+            "power 1 10",
+            "sensor on maybe",
+            "button 7",
+            "profile",
+            "backup",
+            "reset some",
+            "macro",
+            "macro-set 8 1",
+            "macro-set 8 often a",
+            "macro-set 8 1 a:soon",
+        ]
+
+        let errors = lines.map { line in thrownError { try self.command(line) } }
+
+        XCTAssertTrue(errors.allSatisfy { $0 is UsageError })
+    }
+
+    func testMacroKeysBecomeAPressAndAReleaseEach() throws {
+        let line = "macro-set 8 2 a b:120"
+
+        let parsed = try command(line)
+
+        guard case .macroSet(let slot, let macro) = parsed else { return XCTFail("not a macro command") }
+        XCTAssertEqual(slot, 8)
+        XCTAssertEqual(macro.playback, .times(2))
+        XCTAssertEqual(macro.steps.map(\.input.name), ["A", "A", "B", "B"])
+        XCTAssertEqual(macro.steps.map(\.isPress), [true, false, true, false])
+        XCTAssertEqual(macro.steps.map(\.delay), [50, 50, 120, 120])
+    }
+
+    func testMacroPlaybackWords() throws {
+        let lines = ["macro-set 8 hold a", "macro-set 8 toggle a"]
+
+        let playbacks = try lines.map(command).map { parsed -> Macro.Playback? in
+            guard case .macroSet(_, let macro) = parsed else { return nil }
+            return macro.playback
+        }
+
+        XCTAssertEqual(playbacks, [.whileHeld, .untilAnyButton])
+    }
+
+    func testUnknownMacroKeyIsNamed() {
+        let line = "macro-set 8 1 notakey"
+
+        let error = thrownError { try self.command(line) }
+
+        XCTAssertEqual(error?.localizedDescription, "Not a valid value: key notakey.")
+    }
+}
+
+private func thrownError<T>(_ call: () throws -> T) -> Error? {
+    do {
+        _ = try call()
+        return nil
+    } catch {
+        return error
+    }
+}

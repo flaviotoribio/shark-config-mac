@@ -1,0 +1,66 @@
+# Shark Config
+
+A native macOS app and command-line tool for the settings of Attack Shark mice: the R1 it was written for, and 17 other models that share its protocol (X1, X3, X6, X8, X11, G3 and V3 series, V6). Everything it changes is stored in the mouse, so the app does not need to stay open.
+
+This is an independent project, not affiliated with Attack Shark.
+
+## Install
+
+Download `Shark-Config-<version>.zip` from the [releases page](https://github.com/flaviotoribio/shark-config-mac/releases), unzip it and move Shark Config to Applications. It runs on macOS 14 or later, on Apple silicon and Intel Macs.
+
+The app is not signed with an Apple developer certificate, so macOS blocks it the first time. Open it once, dismiss the warning, then go to System Settings → Privacy & Security and click Open Anyway. This is needed only once per version.
+
+## Features
+
+- Battery level and charging state
+- DPI stages: number of stages, value and color of each
+- Polling rate
+- Ripple control, angle snapping, motion sync and lift-off distance
+- Sleep timers and key response time
+- Lighting mode, color, brightness and speed
+- On-board profiles
+- Button assignment: mouse, DPI, media and profile functions, keyboard shortcuts, macros
+- Macros the mouse plays by itself: keys, mouse buttons, waits and (on some models) pointer moves
+- Backup to a file and restore, covering every profile and stored macro
+- Factory defaults for one profile or the whole mouse
+- Reconnect (⌘K): detaches and attaches the mouse or dongle again, which clears stuck or late clicks without touching the cable
+- Game Mode (⌘G): turns macOS pointer acceleration off for every mouse
+- Device info for diagnostics: model, firmware, USB IDs and registry path of the mouse and dongle, copyable as text
+- Raw data: the settings reports exactly as the mouse sent them
+- Works by USB cable and through the 2.4G dongle
+
+## Supported mice
+
+| Model | Max DPI | Polling | Ripple control | Angle snapping | Button assignment | Macros | Other sensor options |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| R1 | 18000 | to 1000 Hz | ✓ | ✓ | ✓ | ✓ | |
+| X11 | 22000 | to 1000 Hz | ✓ | ✓ | ✓ | ✓ | |
+| X11 Pro | 24000 | to 1000 Hz, plus a receiver rate | ✓ | ✓ | ✓ | ✓ | |
+| X11 SE | 24000 | to 1000 Hz | ✓ | ✓ | ✓ | ✓ | |
+| X8 SE, G3, G3 Pro, V3, V3 Pro, V6 | 25000 | to 1000 Hz | ✓ | ✓ | ✓ | ✓ | |
+| X3, X6 | 26000 | to 1000 Hz | ✓ | ✓ | ✓ | ✓ | motion sync |
+| X3 Pro | 26000 | to 8000 Hz | ✓ | ✓ | ✓ | ✓ | motion sync, lift-off distance |
+| X1, X8 Plus | 40000 | to 1000 Hz | ✓ | ✓ | ✓ | ✓ | motion sync, lift-off distance |
+| X8 Pro | 40000 | to 1000 Hz, plus a receiver rate | ✓ | ✓ | ✓ | ✓ | motion sync, lift-off distance |
+| X3 Max | 42000 | to 1000 Hz | ✓ | ✓ | ✓ | ✓ | motion sync, lift-off distance |
+| 1 model without a known name | 24000 | to 1000 Hz | ✓ | ✓ | ✓ | ✓ | |
+
+Only the R1 has been tested on a real mouse, by cable and through the dongle. The other models are checked against reference values in the unit tests only, so feedback on them is welcome. On models other than the R1 the mouse does not report its button assignments, so the app shows the factory layout plus the changes made since it was connected; the same goes for macros on most models.
+
+Through the dongle the mouse stops answering while it sleeps: move it and try again. Not supported: Bluetooth, firmware updates, and anything specific to the high-speed (4K/8K) receiver.
+
+## Command-line tool
+
+`sharkctl` reads and changes the same settings from a terminal. It comes inside the app, at `/Applications/Shark Config.app/Contents/MacOS/sharkctl`, and as a separate `sharkctl-<version>.zip` on the releases page. Run `sharkctl help` for the commands. Don't run it while the app is open on the same mouse.
+
+## Building
+
+Needs Xcode on macOS 14 or later. No other dependencies. The build is universal: it runs on Apple silicon and Intel Macs (tested on Apple silicon only).
+
+```bash
+make [run|demo|test|install|release|icon|clean]
+```
+
+Plain `make` builds `build/Shark Config.app` and `build/sharkctl`. `make demo` opens the app with sample data, no mouse needed. The first time the app runs, macOS may ask for Input Monitoring permission.
+
+To release: set the version in `Sources/SharkKit/Version.swift`, commit, then push a tag with the same number (`v0.1.0`). GitHub builds and publishes the zips. `make release` builds the same files locally into `build/release`.

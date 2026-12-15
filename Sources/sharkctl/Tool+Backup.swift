@@ -1,0 +1,28 @@
+import Foundation
+import SharkKit
+
+extension Tool {
+    func saveBackup(to path: String) throws {
+        let contents = try mouse.readEverything(for: model)
+        let backup = Backup(
+            model: model,
+            deviceName: mouse.name,
+            firmware: MouseSettings(raw: raw, model: model).version?.text ?? "",
+            savedAt: Date(),
+            profileSettings: contents.profiles[1]?[.profiles].flatMap(ProfileSettings.init(report:)),
+            profiles: contents.profiles,
+            macros: contents.macros
+        )
+        try backup.data().write(to: URL(fileURLWithPath: path), options: .atomic)
+        print("Saved \(contents.profiles.count) profile(s) and \(contents.macros.count) macro(s) to \(path)")
+    }
+
+    func restoreBackup(from path: String) throws {
+        let backup = try Backup(data: Data(contentsOf: URL(fileURLWithPath: path)))
+        let current = try mouse.readEverything(for: model).profiles
+        let plan = try backup.restorePlan(on: model, current: current, profileInUse: profile)
+        try mouse.restore(plan, for: model)
+        print("Restored \(plan.writes.count) report(s) and \(plan.macros.count) macro report(s)")
+        if plan.gameMode != nil { print("Game Mode is a setting of the computer; restore it from the app.") }
+    }
+}

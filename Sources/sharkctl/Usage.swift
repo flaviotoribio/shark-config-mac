@@ -1,0 +1,30 @@
+enum Usage {
+    static let text = """
+        usage: sharkctl [--profile <number>] [command]
+
+          read                       decoded settings and battery (the default)
+          raw                        the raw reports as hex
+          battery                    battery level and model
+          reconnect                  reconnect the mouse or dongle, like replugging it
+          polling <hz>               set the polling rate
+          polling receiver <hz>      set the rate used with the high-speed receiver
+          dpi <stage> <dpi>          set one DPI stage (stage 1 to 8)
+          dpi rewrite                write the DPI report back unchanged (a write test)
+          power <sleep> <deep> <debounce>
+                                     sleep in half minutes (1-60), deep sleep in
+                                     minutes (1-60), key response in 2 ms steps (2-25)
+          sensor <angle snap on|off> <ripple control on|off>
+          button <slot> <function>   give a button a function (see "read" for slots)
+          button rewrite             write the buttons back unchanged (a write test)
+          profile <number>           switch to an on-board profile
+          backup <file>              save all profiles and stored macros to a file
+          restore <file>             write a saved backup into the mouse
+          reset                      put the profile back to factory defaults
+          reset all                  put every profile and the lighting back, leaving 1 profile
+          macro <slot>               show the macro stored for a button
+          macro-set <slot> <times|hold|toggle> <key>[:<ms>] ...
+                                     store a macro that taps the keys in turn
+          help                       show this list
+          version                    show the version
+        """
+}

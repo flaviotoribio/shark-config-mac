@@ -1,0 +1,77 @@
+import AppKit
+import SwiftUI
+
+@main
+struct SharkConfigApp: App {
+    @StateObject private var model = MouseModel()
+    @StateObject private var acceleration = PointerAcceleration()
+    private let colorPanelPlacement = ColorPanelPlacement()
+    private let colorPanelOpacity = ColorPanelOpacity()
+
+    var body: some Scene {
+        Window(About.appName, id: "main") {
+            ContentView()
+                .environmentObject(model)
+                .environmentObject(acceleration)
+                // One fixed size that fits the tallest section: the DPI editor with all 8 stages
+                .frame(width: ContentView.size.width, height: ContentView.size.height)
+                .task {
+                    colorPanelPlacement.start()
+                    colorPanelOpacity.start()
+                    model.acceleration = acceleration
+                    model.start(demo: CommandLine.arguments.contains("--demo"))
+                }
+        }
+        .windowResizability(.contentSize)
+        .commands {
+            CommandGroup(replacing: .appInfo) {
+                Button("About \(About.appName)") { About.showPanel() }
+                Button("Check for Updates…") { NSWorkspace.shared.open(About.releases) }
+            }
+            CommandGroup(replacing: .help) {
+                Button("Report an Issue…") { NSWorkspace.shared.open(About.issues) }
+            }
+            CommandGroup(replacing: .saveItem) {
+                Button("Save Backup…") { model.saveBackup() }
+                    .keyboardShortcut("s")
+                    .disabled(model.raw == nil)
+                Button("Restore Backup…") { model.restoreBackup() }
+                    .keyboardShortcut("o")
+                    .disabled(!model.canWrite || model.isDemo)
+            }
+            CommandMenu("Mouse") {
+                Button("Read Settings Again") { model.refresh() }
+                    .keyboardShortcut("r")
+                    .disabled(!model.canRefresh)
+                Button("Reconnect Mouse") { model.reconnect() }
+                    .keyboardShortcut("k")
+                    .disabled(!model.canReconnect)
+                Divider()
+                Button("Reset Profile to Factory Defaults…") { model.resetProfile() }
+                    .disabled(!model.canWrite || model.isDemo)
+                Button("Reset Entire Mouse to Factory Defaults…") { model.resetEverything() }
+                    .disabled(!model.canWrite || model.isDemo)
+                Divider()
+                Toggle(
+                    "Game Mode (No Pointer Acceleration)",
+                    isOn: Binding(get: { acceleration.isOff }, set: { acceleration.setOff($0) })
+                )
+                .keyboardShortcut("g")
+                if let profiles = model.settings?.profiles, !model.isDemo {
+                    Divider()
+                    ForEach(1...profiles.count, id: \.self) { number in
+                        Toggle(
+                            "Profile \(number)",
+                            isOn: Binding(
+                                get: { profiles.current == number },
+                                set: { _ in model.selectProfile(number) }
+                            )
+                        )
+                        .keyboardShortcut(KeyEquivalent(Character(String(number))))
+                        .disabled(!model.canWrite)
+                    }
+                }
+            }
+        }
+    }
+}

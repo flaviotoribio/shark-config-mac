@@ -1,0 +1,113 @@
+import Foundation
+import IOKit
+import IOKit.hid
+
+/// What macOS reports about a device, for diagnostics
+public struct DeviceDetails: Equatable, Sendable {
+    public var productName: String?
+    public var manufacturer: String?
+    public var serialNumber: String?
+    public var vendorID: Int
+    public var productID: Int
+    /// The USB device release number, in binary-coded decimal
+    public var deviceRelease: Int?
+    public var transport: String?
+    public var locationID: Int?
+    public var usagePage: Int?
+    public var usage: Int?
+    public var maxInputReportSize: Int?
+    public var maxOutputReportSize: Int?
+    public var maxFeatureReportSize: Int?
+    public var registryEntryID: UInt64?
+    public var registryPath: String?
+
+    public var isDongle: Bool { productID == MouseUSB.dongleProductID }
+
+    public init(
+        productName: String? = nil,
+        manufacturer: String? = nil,
+        serialNumber: String? = nil,
+        vendorID: Int,
+        productID: Int,
+        deviceRelease: Int? = nil,
+        transport: String? = nil,
+        locationID: Int? = nil,
+        usagePage: Int? = nil,
+        usage: Int? = nil,
+        maxInputReportSize: Int? = nil,
+        maxOutputReportSize: Int? = nil,
+        maxFeatureReportSize: Int? = nil,
+        registryEntryID: UInt64? = nil,
+        registryPath: String? = nil
+    ) {
+        self.productName = productName
+        self.manufacturer = manufacturer
+        self.serialNumber = serialNumber
+        self.vendorID = vendorID
+        self.productID = productID
+        self.deviceRelease = deviceRelease
+        self.transport = transport
+        self.locationID = locationID
+        self.usagePage = usagePage
+        self.usage = usage
+        self.maxInputReportSize = maxInputReportSize
+        self.maxOutputReportSize = maxOutputReportSize
+        self.maxFeatureReportSize = maxFeatureReportSize
+        self.registryEntryID = registryEntryID
+        self.registryPath = registryPath
+    }
+
+    init(device: IOHIDDevice) {
+        func text(_ key: String) -> String? {
+            let value = IOHIDDeviceGetProperty(device, key as CFString) as? String
+            return value.flatMap { $0.isEmpty ? nil : $0 }
+        }
+        func number(_ key: String) -> Int? { IOHIDDeviceGetProperty(device, key as CFString) as? Int }
+
+        productName = text(kIOHIDProductKey)
+        manufacturer = text(kIOHIDManufacturerKey)
+        serialNumber = text(kIOHIDSerialNumberKey)
+        vendorID = number(kIOHIDVendorIDKey) ?? 0
+        productID = number(kIOHIDProductIDKey) ?? 0
+        deviceRelease = number(kIOHIDVersionNumberKey)
+        transport = text(kIOHIDTransportKey)
+        locationID = number(kIOHIDLocationIDKey)
+        usagePage = number(kIOHIDPrimaryUsagePageKey)
+        usage = number(kIOHIDPrimaryUsageKey)
+        maxInputReportSize = number(kIOHIDMaxInputReportSizeKey)
+        maxOutputReportSize = number(kIOHIDMaxOutputReportSizeKey)
+        maxFeatureReportSize = number(kIOHIDMaxFeatureReportSizeKey)
+
+        let service = IOHIDDeviceGetService(device)
+        guard service != MACH_PORT_NULL else { return }
+        var entryID: UInt64 = 0
+        if IORegistryEntryGetRegistryEntryID(service, &entryID) == KERN_SUCCESS { registryEntryID = entryID }
+        var path = [CChar](repeating: 0, count: 512)
+        if IORegistryEntryGetPath(service, kIOServicePlane, &path) == KERN_SUCCESS { registryPath = String(cString: path) }
+    }
+
+    /// Label and value for every detail macOS reported, in display order
+    public var rows: [(label: String, value: String)] {
+        func hex(_ value: Int, digits: Int) -> String { String(format: "0x%0\(digits)x", value) }
+        var rows: [(String, String)] = []
+        func add(_ label: String, _ value: String?) {
+            if let value { rows.append((label, value)) }
+        }
+
+        add("Product Name", productName)
+        add("Manufacturer", manufacturer)
+        add("Serial Number", serialNumber)
+        add("Vendor ID", hex(vendorID, digits: 4))
+        add("Product ID", hex(productID, digits: 4))
+        add("Device Release", deviceRelease.map { String(format: "%x.%02x", $0 >> 8, $0 & 0xff) })
+        add("Transport", transport)
+        add("Location ID", locationID.map { hex($0, digits: 8) })
+        if let usagePage, let usage { add("Usage Page / Usage", "\(hex(usagePage, digits: 2)) / \(hex(usage, digits: 2))") }
+        if let maxInputReportSize, let maxOutputReportSize, let maxFeatureReportSize {
+            add("Largest Reports", "input \(maxInputReportSize), output \(maxOutputReportSize), feature \(maxFeatureReportSize) bytes")
+        }
+        add("Registry ID", registryEntryID.map { String(format: "0x%llx", $0) })
+        add("Registry Path", registryPath)
+        return rows
+    }
+}

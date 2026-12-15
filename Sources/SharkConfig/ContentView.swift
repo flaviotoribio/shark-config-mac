@@ -1,0 +1,235 @@
+import AppKit
+import SharkKit
+import SwiftUI
+
+enum Pane: String, CaseIterable, Identifiable {
+    case overview, dpi, buttons, lighting, power, device, raw
+
+    var id: Self { self }
+
+    var title: String {
+        switch self {
+        case .overview: "Overview"
+        case .dpi: "DPI"
+        case .buttons: "Buttons"
+        case .lighting: "Lighting"
+        case .power: "Power & Sensor"
+        case .device: "Device Info"
+        case .raw: "Raw Data"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .overview: "computermouse"
+        case .dpi: "scope"
+        case .buttons: "cursorarrow.click.2"
+        case .lighting: "lightbulb"
+        case .power: "powersleep"
+        case .device: "info.circle"
+        case .raw: "number"
+        }
+    }
+
+    static let main: [Pane] = [.overview, .dpi, .buttons, .lighting, .power]
+    static let advanced: [Pane] = [.device, .raw]
+}
+
+struct ContentView: View {
+    @EnvironmentObject private var model: MouseModel
+    @State private var pane: Pane? = .overview
+
+    /// Wide enough for the longest section title
+    static let sidebarWidth: CGFloat = 210
+    private static let titlePadding = "\u{2002}"
+    static let size = CGSize(width: sidebarWidth + 630, height: 664)
+
+    var body: some View {
+        // The sidebar is always visible, as in System Settings
+        NavigationSplitView(columnVisibility: .constant(.all)) {
+            List(selection: $pane) {
+                Section("Mouse") {
+                    ForEach(Pane.main) { Label($0.title, systemImage: $0.symbol).tag($0) }
+                }
+                Section("Advanced") {
+                    ForEach(Pane.advanced) { Label($0.title, systemImage: $0.symbol).tag($0) }
+                }
+            }
+            .navigationSplitViewColumnWidth(Self.sidebarWidth)
+            .toolbar(removing: .sidebarToggle)
+        } detail: {
+            detail
+                .navigationTitle((pane ?? .overview).title)
+                .navigationSubtitle(subtitle)
+                .toolbar {
+                    ToolbarItemGroup {
+                        if let profiles = model.settings?.profiles, !model.isDemo {
+                            Menu {
+                                Picker(
+                                    "Profile",
+                                    selection: Binding(
+                                        get: { profiles.current },
+                                        set: { model.selectProfile($0) }
+                                    )
+                                ) {
+                                    ForEach(1...profiles.count, id: \.self) { Text("Profile \($0)").tag($0) }
+                                }
+                                .pickerStyle(.inline)
+                                .labelsHidden()
+                            } label: {
+                                // A toolbar menu ignores padding on its label, and padding around
+                                // it is left out of the hover highlight, so the title carries spaces
+                                Text(verbatim: "\(Self.titlePadding)Profile \(profiles.current)\(Self.titlePadding)")
+                            }
+                            .help("The on-board profile the mouse is using; each has its own settings")
+                            .disabled(!model.canWrite)
+                        }
+
+                        // While busy the button shows a spinner in place of its
+                        // icon, so the toolbar never changes width
+                        Button { model.refresh() } label: {
+                            Label("Read Again", systemImage: "arrow.clockwise")
+                                .opacity(isBusy ? 0 : 1)
+                                .overlay { if isBusy { ProgressView().controlSize(.small) } }
+                        }
+                        .help("Read the settings from the mouse again")
+                        .disabled(!model.canRefresh || model.isWriting)
+
+                        Button { model.saveBackup() } label: {
+                            Label("Save Backup…", systemImage: "externaldrive.badge.plus")
+                        }
+                        .help("Save all profiles, macros and Game Mode to a backup file")
+                        .disabled(model.raw == nil || model.isWriting)
+
+                        Button { model.restoreBackup() } label: {
+                            Label("Restore Backup…", systemImage: "clock.arrow.circlepath")
+                        }
+                        .help("Put the settings from a backup file back into the mouse")
+                        .disabled(!model.canWrite || model.isDemo)
+                    }
+                }
+        }
+        .background(SidebarWidthLock(width: Self.sidebarWidth))
+        // An open color panel belongs to one color button; it goes away with the page it was on
+        .onChange(of: pane) { NSColorPanel.shared.close() }
+        .onChange(of: model.settings?.profiles?.current) { NSColorPanel.shared.close() }
+        .alert("The Change Wasn't Applied", isPresented: writeErrorShown) {
+            Button("OK") {}
+        } message: {
+            Text(model.writeError ?? "")
+        }
+    }
+
+    private var writeErrorShown: Binding<Bool> {
+        Binding(get: { model.writeError != nil }, set: { if !$0 { model.writeError = nil } })
+    }
+
+    private var isBusy: Bool { model.phase == .reading || model.isWriting }
+
+    private var subtitle: String {
+        if model.isDemo { return "Demo data" }
+        guard let read = model.lastRead else { return "" }
+        return "Read at \(read.formatted(date: .omitted, time: .shortened))"
+    }
+
+    @ViewBuilder private var detail: some View {
+        if let settings = model.settings {
+            Form {
+                switch pane ?? .overview {
+                case .overview: OverviewPane(settings: settings)
+                case .dpi: DPIPane(dpi: settings.dpi)
+                case .buttons: ButtonsPane(buttons: settings.buttons, layout: model.knownModel?.buttonLayout)
+                case .lighting: LightingPane(lighting: settings.lighting)
+                case .power: PowerPane(lighting: settings.lighting, sensor: settings.sensor)
+                case .device: DevicePane(settings: settings)
+                case .raw: RawPane()
+                }
+            }
+            .formStyle(.grouped)
+            // The window is sized so every settings section fits; only the advanced ones scroll
+            .scrollDisabled(!Pane.advanced.contains(pane ?? .overview))
+        } else {
+            switch model.phase {
+            case .failed(let message):
+                ContentUnavailableView {
+                    Label("Couldn't Read the Mouse", systemImage: "exclamationmark.triangle")
+                } description: {
+                    Text(message)
+                } actions: {
+                    Button("Try Again") { model.refresh() }.disabled(!model.canRefresh)
+                }
+            case .reading:
+                ProgressView("Reading settings…")
+            case .waitingForMouse:
+                ContentUnavailableView(
+                    "Waiting for the Mouse",
+                    systemImage: "antenna.radiowaves.left.and.right",
+                    description: Text("The 2.4G dongle is connected. Switch the mouse to 2.4G mode and move it; it appears here once it reports in.")
+                )
+            case .unsupported:
+                ContentUnavailableView {
+                    Label(model.modelName, systemImage: "computermouse")
+                } description: {
+                    if let battery = model.battery {
+                        Text("Battery \(battery.percent)%\(battery.isCharging ? ", charging" : "")")
+                    }
+                    Text("This app doesn't know this model, so it only shows its battery and sends it nothing.")
+                }
+            default:
+                ContentUnavailableView(
+                    "No Mouse Connected",
+                    systemImage: "computermouse",
+                    description: Text("Connect the mouse with its USB cable or plug in its 2.4G dongle. It appears here automatically.")
+                )
+            }
+        }
+    }
+}
+
+// MARK: - Shared pieces
+
+/// A row shown when a report's checksum does not match its contents
+struct ChecksumWarning: View {
+    let isOK: Bool
+
+    var body: some View {
+        if !isOK {
+            Label("This data failed its checksum and may be wrong.", systemImage: "exclamationmark.triangle.fill")
+                .foregroundStyle(.orange)
+        }
+    }
+}
+
+struct MissingReport: View {
+    var body: some View {
+        Text("Not available for this mouse.").foregroundStyle(.secondary)
+    }
+}
+
+struct ColorDot: View {
+    let color: RGB
+    var size: CGFloat = 14
+
+    var body: some View {
+        Circle()
+            .fill(Color(color))
+            .overlay(Circle().strokeBorder(.primary.opacity(0.15)))
+            .frame(width: size, height: size)
+    }
+}
+
+extension Color {
+    init(_ rgb: RGB) {
+        self.init(red: Double(rgb.r) / 255, green: Double(rgb.g) / 255, blue: Double(rgb.b) / 255)
+    }
+}
+
+func onOff(_ value: Bool) -> String { value ? "On" : "Off" }
+
+/// Short enough to stay on one line beside a slider
+func duration(seconds: Int) -> String {
+    let minutes = seconds / 60
+    let rest = seconds % 60
+    if minutes == 0 { return "\(rest) s" }
+    return rest == 0 ? "\(minutes) min" : "\(minutes) min \(rest) s"
+}

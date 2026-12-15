@@ -1,0 +1,509 @@
+import AppKit
+import SharkKit
+import SwiftUI
+
+@MainActor
+final class MouseModel: ObservableObject {
+    enum Phase: Equatable {
+        case searching
+        /// The dongle is plugged in but no mouse has reported through it yet
+        case waitingForMouse
+        /// A mouse the app recognizes but cannot configure; only the battery is shown
+        case unsupported
+        case reading
+        case ready
+        case failed(String)
+    }
+
+    @Published private(set) var phase: Phase = .searching
+    @Published private(set) var settings: MouseSettings?
+    @Published private(set) var raw: RawReports?
+    @Published private(set) var battery: Battery?
+    @Published private(set) var deviceName = ""
+    @Published private(set) var isWired = true
+    @Published private(set) var deviceDetails: DeviceDetails?
+    /// Other Attack Shark devices plugged in besides the one in use
+    @Published private(set) var otherDevices: [DeviceDetails] = []
+    @Published private(set) var knownModel: KnownModel?
+    @Published private(set) var unknownModelID: UInt8?
+    @Published private(set) var lastRead: Date?
+    @Published private(set) var isDemo = false
+    @Published private(set) var isWriting = false
+    @Published var writeError: String?
+    @Published var dpiDraft: DPIDraft?
+
+    private let monitor = MouseMonitor()
+    private var mouse: MouseConnection?
+    private var readNumber = 0
+    /// For a model that can't report its buttons: the layout last sent, or nil for its defaults
+    private var buttonsSent: [UInt8]?
+    /// Macros sent to a mouse that cannot report them, by button slot
+    private var macrosSent: [Int: Macro] = [:]
+
+    var canRefresh: Bool { mouse != nil && phase != .reading && knownModel != nil }
+    var canReconnect: Bool { mouse != nil && !isWriting && !isDemo }
+    var canWrite: Bool { mouse != nil && !isWriting && phase == .ready }
+    private var activeProfile: Int { settings?.profiles?.current ?? 1 }
+    private var readsButtons: Bool { knownModel?.readsButtons ?? true }
+    var macroFormat: MacroFormat { knownModel?.macroFormat ?? .standard }
+
+    func canHoldMacro(slot: Int) -> Bool {
+        !isDemo && knownModel?.buttonLayout.macroNumber(forSlot: slot) != nil
+    }
+
+    var modelName: String {
+        if let knownModel { return knownModel.displayName }
+        if let unknownModelID { return "Unknown model (id \(hexString([unknownModelID])))" }
+        return "Attack Shark mouse"
+    }
+
+    /// `demo` shows data captured from a real mouse instead of talking to a mouse
+    func start(demo: Bool) {
+        if demo {
+            isDemo = true
+            deviceName = Sample.deviceName
+            deviceDetails = Sample.details
+            knownModel = Sample.model
+            show(Sample.reports)
+            if case .battery(let level) = MouseEvent(data: Sample.batteryEvent) { battery = level }
+            return
+        }
+
+        monitor.onConnect = { [weak self] _ in MainActor.assumeIsolated { self?.pickMouse() } }
+        monitor.onDisconnect = { [weak self] _ in MainActor.assumeIsolated { self?.pickMouse() } }
+        monitor.onEvent = { [weak self] connection, modelID, event in
+            MainActor.assumeIsolated { self?.handle(event, modelID: modelID, from: connection) }
+        }
+        do {
+            try monitor.start()
+        } catch {
+            phase = .failed(error.localizedDescription)
+        }
+    }
+
+    /// Uses the wired mouse if there is one, otherwise the dongle
+    private func pickMouse() {
+        let best = monitor.connected.first
+        otherDevices = monitor.connected.dropFirst().map(\.details)
+        guard best !== mouse else { return }
+        mouse = best
+        battery = nil
+        unknownModelID = nil
+        knownModel = best?.wiredModel
+        deviceDetails = best?.details
+        forgetSettings()
+        guard let best else {
+            phase = .searching
+            return
+        }
+        deviceName = best.name
+        isWired = best.isWired
+        if knownModel != nil {
+            refresh()
+        } else {
+            // Nothing is sent to the dongle until the mouse behind it says what it is
+            phase = .waitingForMouse
+        }
+    }
+
+    private func identify(_ modelID: UInt8) {
+        guard mouse?.wiredModel == nil, knownModel?.id != modelID, unknownModelID != modelID else { return }
+        knownModel = KnownModel.with(id: modelID)
+        unknownModelID = knownModel == nil ? modelID : nil
+        forgetSettings()
+        if knownModel != nil {
+            refresh()
+        } else {
+            phase = .unsupported
+        }
+    }
+
+    private func forgetSettings() {
+        buttonsSent = nil
+        macrosSent = [:]
+        settings = nil
+        raw = nil
+        dpiDraft = nil
+        lastRead = nil
+        readNumber += 1  // discards a read still in flight
+    }
+
+    func refresh() {
+        guard let mouse, let model = knownModel else { return }
+        // A result is only used if no newer read has started since
+        readNumber += 1
+        let number = readNumber
+        phase = .reading
+        Task {
+            let result = await Task.detached {
+                Result { try mouse.readAll(for: model, profile: mouse.activeProfile()) }
+            }.value
+            guard number == readNumber else { return }
+            switch result {
+            case .success(let raw): show(raw)
+            case .failure(let error): phase = .failed(error.localizedDescription)
+            }
+        }
+    }
+
+    // MARK: Changing settings
+
+    /// Sends one change off the main thread. The window shows the new value
+    /// straight away, so controls don't jump back while the change is sent;
+    /// afterward it shows what the mouse read back, or the old value again
+    /// if the change failed
+    private func send(
+        _ report: [UInt8]?,
+        as key: ReportKey,
+        then done: (@MainActor () -> Void)? = nil,
+        using change: (@Sendable (MouseConnection) throws -> [UInt8])? = nil
+    ) {
+        guard let report, let mouse, canWrite, report != raw?[key] || change != nil else { return }
+        let before = raw?[key]
+        let profile = activeProfile
+        let readsBack = key != .buttons || readsButtons
+        show(report, for: key)
+        isWriting = true
+        Task {
+            let result = await Task.detached {
+                Result { try change?(mouse) ?? mouse.apply(report, as: key, profile: profile, readingBack: readsBack) }
+            }.value
+            isWriting = false
+            guard mouse === self.mouse else { return }
+            switch result {
+            case .success(let readBack):
+                show(readBack, for: key)
+                done?()
+            case .failure(let error):
+                if let before { show(before, for: key) }
+                writeError = error.localizedDescription
+            }
+        }
+    }
+
+    private func show(_ report: [UInt8], for key: ReportKey) {
+        raw?[key] = report
+        if key == .buttons, !readsButtons { buttonsSent = report }
+        if let raw, let knownModel { settings = MouseSettings(raw: raw, model: knownModel) }
+    }
+
+    func setPollingRate(hertz: Int) {
+        send(settings?.polling?.writeReport(hertz: hertz), as: .polling)
+    }
+
+    func setReceiverPollingRate(hertz: Int) {
+        send(settings?.polling?.writeReport(receiverHertz: hertz), as: .polling)
+    }
+
+    var dpiHasChanges: Bool {
+        guard let draft = dpiDraft, let current = settings?.dpi, let encoding = knownModel?.dpiEncoding else { return false }
+        return draft != DPIDraft(current, encoding: encoding)
+    }
+
+    func revertDPI() {
+        guard let current = settings?.dpi, let encoding = knownModel?.dpiEncoding else { return dpiDraft = nil }
+        dpiDraft = DPIDraft(current, encoding: encoding)
+    }
+
+    func applyDPI() {
+        guard dpiHasChanges, let original = raw?[.dpi], let encoding = knownModel?.dpiEncoding else { return }
+        send(dpiDraft?.writeReport(basedOn: original, encoding: encoding), as: .dpi) { [weak self] in
+            self?.revertDPI()
+        }
+    }
+
+    func setSensor(_ options: SensorOptions) {
+        guard let original = raw?[.dpi], let layout = knownModel?.sensorLayout else { return }
+        send(options.writeReport(basedOn: original, layout: layout), as: .dpi)
+    }
+
+    func setPower(_ power: PowerSettings) {
+        guard let original = raw?[.lighting] else { return }
+        send(power.writeReport(basedOn: original), as: .lighting)
+    }
+
+    func setLightingEffect(_ effect: LightingEffect) {
+        guard let original = raw?[.lighting] else { return }
+        send(effect.writeReport(basedOn: original), as: .lighting)
+    }
+
+    func assign(_ binding: ButtonBinding, toSlot slot: Int) {
+        guard let report = buttonReport(assigning: binding, toSlot: slot) else { return }
+        send(report, as: .buttons)
+    }
+
+    private func buttonReport(assigning binding: ButtonBinding, toSlot slot: Int) -> [UInt8]? {
+        guard let original = raw?[.buttons], let layout = knownModel?.buttonLayout else { return nil }
+        switch ButtonSettings.writeReport(basedOn: original, assigning: binding, toSlot: slot, layout: layout) {
+        case .success(let report):
+            return report
+        case .failure(.wouldRemoveLastLeftClick):
+            writeError = "At least one button has to stay Left Click. Give another button Left Click first."
+        case .failure:
+            writeError = "This button can't be reassigned."
+        }
+        return nil
+    }
+
+    // MARK: Macros
+
+    /// The macro a button holds: read from the mouse where it can report it, otherwise the one
+    /// sent since the mouse was connected
+    func storedMacro(forSlot slot: Int) async -> Macro? {
+        guard let mouse,
+              let model = knownModel,
+              let number = model.buttonLayout.macroNumber(forSlot: slot)
+        else { return nil }
+        let format = model.macroFormat
+        guard format.isReadable else { return macrosSent[slot] }
+        return await Task.detached {
+            (try? mouse.readMacro(number: number, format: format)).flatMap { format.macro(from: $0) }
+        }.value
+    }
+
+    /// Stores the macro in the mouse, then makes the button play it
+    func assign(_ macro: Macro, toSlot slot: Int) {
+        guard let model = knownModel,
+              let number = model.buttonLayout.macroNumber(forSlot: slot),
+              let macroReports = model.macroFormat.reports(for: macro, number: number)
+        else {
+            writeError = "The macro is empty or too long to store."
+            return
+        }
+        guard let report = buttonReport(assigning: .macro(number: number), toSlot: slot) else { return }
+        let profile = activeProfile
+        let readsBack = readsButtons
+        let format = model.macroFormat
+        send(report, as: .buttons, then: { [weak self] in self?.macrosSent[slot] = macro }, using: { mouse in
+            try mouse.apply(macro: macroReports, format: format)
+            return try mouse.apply(report, as: .buttons, profile: profile, readingBack: readsBack)
+        })
+    }
+
+    // MARK: Profiles
+
+    /// Switches the mouse to another on-board profile and shows that profile's settings
+    func selectProfile(_ number: Int) {
+        guard var profiles = settings?.profiles, profiles.current != number else { return }
+        buttonsSent = nil
+        profiles.current = number
+        change(to: profiles) { [weak self] in self?.refresh() }
+    }
+
+    func setProfileCount(_ count: Int) {
+        guard var profiles = settings?.profiles, profiles.count != count else { return }
+        profiles.count = count
+        let mustSwitch = profiles.current > count
+        if mustSwitch { profiles.current = count }
+        change(to: profiles) { [weak self] in if mustSwitch { self?.refresh() } }
+    }
+
+    private func change(to profiles: ProfileSettings, then done: @escaping @MainActor () -> Void) {
+        send(profiles.writeReport, as: .profiles, then: done) { try $0.apply(profiles) }
+    }
+
+    private func show(_ raw: RawReports) {
+        self.raw = raw
+        if raw[.buttons] == nil, let model = knownModel, !model.readsButtons {
+            self.raw?[.buttons] = buttonsSent ?? model.buttonLayout.defaultReport
+        }
+        settings = knownModel.map { MouseSettings(raw: self.raw ?? raw, model: $0) }
+        revertDPI()
+        lastRead = Date()
+        phase = .ready
+    }
+
+    private func handle(_ event: MouseEvent, modelID: UInt8, from connection: MouseConnection) {
+        guard connection === mouse else { return }
+        identify(modelID)
+        switch event {
+        case .battery(let new):
+            if new != battery { battery = new }
+        case .dpiStage(let stage):
+            // The DPI button was pressed. The editor follows it too, unless
+            // the stage in use is itself being edited there
+            let wasFollowing = dpiDraft?.activeStage == settings?.dpi?.activeStage
+            settings?.dpi?.activeStage = stage
+            if wasFollowing, let count = dpiDraft?.stageCount, stage < count {
+                dpiDraft?.activeStage = stage
+            }
+        case .polling(let code):
+            settings?.polling = Polling(code: code, scheme: knownModel?.polling ?? .standard)
+        case .lightMode(let mode):
+            settings?.lighting?.mode = mode
+        case .profile(let index):
+            if settings?.profiles?.current != index + 1, !isWriting {
+                buttonsSent = nil
+                refresh()
+            }
+        case .commandResult, .unknown:
+            break
+        }
+    }
+
+    // MARK: Backup
+
+    /// Game Mode belongs to the computer, but a backup carries it too
+    weak var acceleration: PointerAcceleration?
+
+    /// Saves every profile, the stored macros and Game Mode to a file
+    func saveBackup() {
+        guard let raw, let model = knownModel else { return }
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.json]
+        panel.nameFieldStringValue = "Mouse Backup \(Date().formatted(.iso8601.year().month().day())).json"
+        panel.message = "Saves all profiles, the stored macros and Game Mode so they can be restored later."
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+
+        let name = isDemo ? "demo data" : deviceName
+        let firmware = settings?.version?.text ?? ""
+        let gameMode = acceleration?.isOff
+        let profileInUse = activeProfile
+        let mouse = mouse
+        isWriting = true
+        Task {
+            let result = await Task.detached {
+                Result {
+                    let contents = try mouse?.readEverything(for: model) ?? (profiles: [profileInUse: raw], macros: [:])
+                    let profileSettings = contents.profiles[1]?[.profiles].flatMap(ProfileSettings.init(report:))
+                    let backup = Backup(
+                        model: model,
+                        deviceName: name,
+                        firmware: firmware,
+                        savedAt: Date(),
+                        profileSettings: profileSettings,
+                        profiles: contents.profiles,
+                        macros: contents.macros,
+                        gameMode: gameMode
+                    )
+                    try backup.data().write(to: url, options: .atomic)
+                }
+            }.value
+            isWriting = false
+            if case .failure(let error) = result { NSAlert(error: error).runModal() }
+        }
+    }
+
+    /// Checks a backup file in full, then writes it into the mouse
+    func restoreBackup() {
+        guard canWrite, let mouse, let model = knownModel else { return }
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.json]
+        panel.message = "Choose a backup saved from this mouse model."
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+
+        let profileInUse = activeProfile
+        isWriting = true
+        Task {
+            let checked = await Task.detached {
+                Result {
+                    let backup = try Backup(data: Data(contentsOf: url))
+                    let current = try mouse.readEverything(for: model).profiles
+                    return (backup, try backup.restorePlan(on: model, current: current, profileInUse: profileInUse))
+                }
+            }.value
+            guard case .success(let (backup, plan)) = checked else {
+                isWriting = false
+                if case .failure(let error) = checked { writeError = error.localizedDescription }
+                return
+            }
+            guard confirmRestoring(backup, plan: plan) else {
+                isWriting = false
+                return
+            }
+            buttonsSent = nil
+            let result = await Task.detached { Result { try mouse.restore(plan, for: model) } }.value
+            isWriting = false
+            if case .failure(let error) = result { writeError = error.localizedDescription }
+            if let gameMode = plan.gameMode { acceleration?.setOff(gameMode) }
+            refresh()
+        }
+    }
+
+    private func confirmRestoring(_ backup: Backup, plan: Backup.RestorePlan) -> Bool {
+        let confirmation = NSAlert()
+        confirmation.messageText = "Restore the settings from this backup?"
+        switch backup.scope {
+        case .oneProfile:
+            confirmation.informativeText = "This backup holds one profile. "
+                + "The settings of profile \(activeProfile) will be replaced."
+        case .wholeMouse:
+            var parts = ["All profiles will be replaced"]
+            if !plan.macros.isEmpty { parts.append("the macros in the backup will be stored again") }
+            if let gameMode = plan.gameMode { parts.append("Game Mode will be turned \(gameMode ? "on" : "off")") }
+            confirmation.informativeText = parts.joined(separator: ", ") + "."
+        }
+        confirmation.addButton(withTitle: "Restore")
+        confirmation.addButton(withTitle: "Cancel")
+        return confirmation.runModal() == .alertFirstButtonReturn
+    }
+
+    /// Does what replugging the mouse does. Clears a firmware fault where clicks arrive late
+    func reconnect() {
+        guard canReconnect, let mouse else { return }
+        do {
+            try mouse.reconnect()
+        } catch {
+            writeError = error.localizedDescription
+        }
+    }
+
+    /// The firmware has no reset command; this writes the values a new mouse holds
+    func resetProfile() {
+        guard canWrite,
+              let mouse,
+              let model = knownModel,
+              let raw,
+              let reports = FactoryDefaults.reports(for: model, current: raw)
+        else { return }
+        let confirmation = NSAlert()
+        confirmation.alertStyle = .warning
+        confirmation.messageText = "Reset profile \(activeProfile) to factory defaults?"
+        confirmation.informativeText = "Its DPI stages, buttons, polling rate, sensor options and power timers go back to "
+            + "how the mouse was shipped. Lighting, stored macros and the other profiles are not changed."
+        confirmation.addButton(withTitle: "Reset")
+        confirmation.addButton(withTitle: "Cancel")
+        guard confirmation.runModal() == .alertFirstButtonReturn else { return }
+        buttonsSent = nil
+        write(reports, to: mouse)
+    }
+
+    func resetEverything() {
+        guard canWrite, let mouse, let model = knownModel else { return }
+        let confirmation = NSAlert()
+        confirmation.alertStyle = .critical
+        confirmation.messageText = "Reset the entire mouse to factory defaults?"
+        confirmation.informativeText = "All five profiles go back to their defaults, lighting included, and the mouse is "
+            + "left with a single profile. Stored macros stay in the mouse but no button uses them. Save a backup first "
+            + "if you may want the current settings again."
+        confirmation.addButton(withTitle: "Reset Everything")
+        confirmation.addButton(withTitle: "Cancel")
+        guard confirmation.runModal() == .alertFirstButtonReturn else { return }
+        buttonsSent = nil
+        isWriting = true
+        Task {
+            let result = await Task.detached { Result { try mouse.resetEverything(for: model) } }.value
+            isWriting = false
+            if case .failure(let error) = result { writeError = error.localizedDescription }
+            refresh()
+        }
+    }
+
+    private func write(_ reports: [(key: ReportKey, report: [UInt8])], to mouse: MouseConnection) {
+        let profile = activeProfile
+        let readsButtons = readsButtons
+        isWriting = true
+        Task {
+            let result = await Task.detached {
+                Result {
+                    for (key, report) in reports {
+                        _ = try mouse.apply(report, as: key, profile: profile, readingBack: key != .buttons || readsButtons)
+                    }
+                }
+            }.value
+            isWriting = false
+            if case .failure(let error) = result { writeError = error.localizedDescription }
+            refresh()
+        }
+    }
+}
