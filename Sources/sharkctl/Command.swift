@@ -23,24 +23,27 @@ enum Command: Equatable {
     case macroSet(slot: Int, macro: Macro)
 }
 
-/// The command line: an optional profile and one command
+/// The command line: optional settings and one command
 struct Invocation: Equatable {
     /// The on-board profile to read and change; without the option, the one in use
     let profile: Int?
+    /// Which model the mouse is, for one that cannot say so itself
+    let model: String?
     let command: Command
 
     init(arguments: [String]) throws {
         var words = arguments
-        profile = try Self.takeProfile(from: &words)
+        profile = try Self.take("--profile", from: &words).map(integer)
+        model = try Self.take("--model", from: &words)?.lowercased()
         command = try Command(name: words.first ?? "read", parameters: Array(words.dropFirst()))
     }
 
-    private static func takeProfile(from words: inout [String]) throws -> Int? {
-        guard let option = words.firstIndex(of: "--profile") else { return nil }
+    private static func take(_ name: String, from words: inout [String]) throws -> String? {
+        guard let option = words.firstIndex(of: name) else { return nil }
         guard words.indices.contains(option + 1) else { throw UsageError() }
-        let number = try integer(words[option + 1])
+        let value = words[option + 1]
         words.removeSubrange(option...(option + 1))
-        return number
+        return value
     }
 }
 

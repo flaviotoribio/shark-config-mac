@@ -90,12 +90,14 @@ public struct MacroFormat: Equatable, Sendable {
         /// Steps of 10 ms; a wait over 1270 ms adds a count of 200 ms blocks
         case tenMilliseconds
         /// Single milliseconds; a wait of 128 ms or more adds a count of 100 ms blocks.
-        /// `odd` models always set the lowest bit, and some cap how many long waits fit
-        case milliseconds(minimum: Int, odd: Bool, longWaitLimit: Int?)
+        /// `odd` models always set the lowest bit
+        case milliseconds(minimum: Int, odd: Bool)
     }
 
     let reportLength: Int
     let waits: Waits
+    /// How many waits long enough to need a block count one macro can hold, where there is a cap
+    let longWaitLimit: Int?
     /// A macro too long for one report continues in the next macro number. These models also
     /// store pointer moves
     public let chains: Bool
@@ -124,33 +126,38 @@ public struct MacroFormat: Equatable, Sendable {
     private var stepsIndex: Int { countIndex + 1 }
     private var checksumIndex: Int { reportLength - 2 }
 
+    init(reportLength: Int, waits: Waits, longWaitLimit: Int? = nil, chains: Bool, isReadable: Bool) {
+        self.reportLength = reportLength
+        self.waits = waits
+        self.longWaitLimit = longWaitLimit
+        self.chains = chains
+        self.isReadable = isReadable
+    }
+
     public static let standard = MacroFormat(reportLength: 0x83, waits: .tenMilliseconds, chains: false, isReadable: true)
 
     static func format(forSlot slot: Int) -> MacroFormat {
         switch slot {
         case 3, 4: standard
-        case 1, 2, 10: MacroFormat(reportLength: 0x83, waits: .tenMilliseconds, chains: false, isReadable: false)
+        case 1, 2: MacroFormat(reportLength: 0x83, waits: .tenMilliseconds, longWaitLimit: 10, chains: false, isReadable: false)
+        case 10: MacroFormat(reportLength: 0x83, waits: .tenMilliseconds, chains: false, isReadable: false)
         case 5: MacroFormat(
             reportLength: 0x83,
-            waits: .milliseconds(minimum: 2, odd: true, longWaitLimit: 10),
+            waits: .milliseconds(minimum: 2, odd: true),
+            longWaitLimit: 10,
             chains: false,
             isReadable: false
         )
-        case 6: MacroFormat(
-            reportLength: 0x83,
-            waits: .milliseconds(minimum: 1, odd: false, longWaitLimit: nil),
-            chains: false,
-            isReadable: false
-        )
+        case 6: MacroFormat(reportLength: 0x83, waits: .milliseconds(minimum: 1, odd: false), chains: false, isReadable: false)
         case 7, 8, 13: MacroFormat(
             reportLength: 0x6f,
-            waits: .milliseconds(minimum: 2, odd: false, longWaitLimit: nil),
+            waits: .milliseconds(minimum: slot == 13 ? 1 : 2, odd: false),
             chains: true,
             isReadable: false
         )
         default: MacroFormat(
             reportLength: 0x83,
-            waits: .milliseconds(minimum: 1, odd: false, longWaitLimit: nil),
+            waits: .milliseconds(minimum: 1, odd: false),
             chains: true,
             isReadable: (16...18).contains(slot)
         )
@@ -160,7 +167,7 @@ public struct MacroFormat: Equatable, Sendable {
     public var waitRange: ClosedRange<Int> {
         switch waits {
         case .tenMilliseconds: 10...50_000
-        case .milliseconds(let minimum, _, _): minimum...25_599
+        case .milliseconds(let minimum, _): minimum...25_599
         }
     }
 
@@ -174,7 +181,7 @@ public struct MacroFormat: Equatable, Sendable {
         switch waits {
         case .tenMilliseconds:
             return clamped / 10 * 10
-        case .milliseconds(let minimum, let odd, _):
+        case .milliseconds(let minimum, let odd):
             guard clamped > Self.longestShortWait.single else { return odd ? clamped | 1 : clamped }
             let remainder = max(clamped % Self.blockLength.single, minimum)
             return clamped / Self.blockLength.single * Self.blockLength.single + (odd ? remainder | 1 : remainder)
@@ -218,9 +225,9 @@ public struct MacroFormat: Equatable, Sendable {
               number >= 1,
               chains || !macro.steps.contains(where: \.input.isMove)
         else { return nil }
-        if case .milliseconds(_, _, let limit?) = waits {
+        if let longWaitLimit {
             let longWaits = macro.steps.filter { isLong(storedWait($0.delay)) }
-            guard longWaits.count <= limit else { return nil }
+            guard longWaits.count <= longWaitLimit else { return nil }
         }
 
         var parts: [(bytes: [UInt8], count: Int)] = [([], 0)]
@@ -325,16 +332,17 @@ public struct MacroFormat: Equatable, Sendable {
         return Macro(playback: first.playback, steps: parts.flatMap(\.steps))
     }
 
-    /// A macro report is sent as pages of 60 bytes. Through the 2.4G receiver the last page of the
-    /// long report declares only the bytes it uses
+    /// A macro report is sent as pages of 60 bytes. Through the 2.4G receiver there are always
+    /// three pages, and the last declares only the bytes the long report uses of it
     func pages(of report: [UInt8], throughReceiver: Bool) -> [[UInt8]] {
         let pageLength = 0x40
         let payloadLength = 60
         let lastPageDeclaredLength: UInt8 = 0x0c
-        let pageCount = reportLength == 0x83 ? 3 : 2
-        let payload = Array(report.dropFirst(Layout.firstSummed)) + [UInt8](repeating: 0, count: payloadLength)
+        let pageCount = reportLength == 0x83 || throughReceiver ? 3 : 2
+        let padding = [UInt8](repeating: 0, count: pageCount * payloadLength)
+        let payload = Array((Array(report.dropFirst(Layout.firstSummed)) + padding).prefix(pageCount * payloadLength))
         return (0..<pageCount).map { page in
-            let isShortened = throughReceiver && reportLength == 0x83 && page == pageCount - 1
+            let isShortened = throughReceiver && page == pageCount - 1
             let declaredLength = isShortened ? lastPageDeclaredLength : UInt8(pageLength)
             let header = [report[0], declaredLength, report[Layout.number], UInt8(page)]
             return header + payload[(page * payloadLength)..<((page + 1) * payloadLength)]

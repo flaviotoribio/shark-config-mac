@@ -15,6 +15,10 @@ public struct KnownModel: Equatable, Sendable {
     public let liftOffDistances: [LiftOffDistance]
     /// Whether the battery level arrives in tenths instead of as a percentage
     public let batteryInTenths: Bool
+    /// Whether the model has a lighting effect to set
+    public let hasLighting: Bool
+    /// What one step of the sleep timer is worth
+    public let sleepStepSeconds: Int
     /// Set on older units that carry another model's product ID and model byte: bytes 4 to 7
     /// of their version report all hold this value
     public let versionMarker: UInt8?
@@ -24,6 +28,20 @@ public struct KnownModel: Equatable, Sendable {
     public var macroFormat: MacroFormat { MacroFormat.format(forSlot: slot) }
     public var displayName: String { "Attack Shark \(name)" }
     public var maximumDPI: Int { dpiEncoding.values.last ?? 0 }
+    public var isOlderUnit: Bool { versionMarker != nil }
+    /// Models from slot 7 on announce a rate change as positions in the rate lists; the earlier
+    /// ones send the code stored in the polling report
+    var pollingEventHoldsPositions: Bool { slot >= 7 }
+
+    /// The rates on offer. Rates above 1000 Hz do not pass through the standard dongle
+    public func pollingRates(isWired: Bool) -> [Int] {
+        isWired ? polling.rates : polling.rates.filter { $0 <= PollingScheme.standardRates.last! }
+    }
+
+    /// The polling setting a rate-change event announces
+    public func polling(fromEvent value: UInt8) -> Polling {
+        Polling(code: polling.code(fromEvent: value, holdsPositions: pollingEventHoldsPositions), scheme: polling)
+    }
 
     /// The percentage for a battery level as the mouse reports it
     public func batteryPercent(level: UInt8) -> Int {
@@ -40,6 +58,8 @@ public struct KnownModel: Equatable, Sendable {
         sensor: SensorLayout = .plain,
         liftOff: [LiftOffDistance] = [],
         tenths: Bool = false,
+        lighting: Bool = false,
+        sleepStep: Int = 30,
         marker: UInt8? = nil
     ) {
         self.id = id
@@ -51,6 +71,8 @@ public struct KnownModel: Equatable, Sendable {
         sensorLayout = sensor
         liftOffDistances = liftOff
         batteryInTenths = tenths
+        hasLighting = lighting
+        sleepStepSeconds = sleepStep
         versionMarker = marker
     }
 
@@ -59,14 +81,14 @@ public struct KnownModel: Equatable, Sendable {
 
     // swift-format-ignore
     public static let all: [KnownModel] = [
-        KnownModel(0x85,  1, "X6",      0x2055, .linear(520), sensor: .plainWithMotionSync, tenths: true),
+        KnownModel(0x85,  1, "X6",      0x2055, .linear(520), sensor: .plainWithMotionSync, tenths: true, lighting: true),
         KnownModel(0x4d,  2, "X3",      0x201b, .linear(520), sensor: .plainWithMotionSync, tenths: true),
-        KnownModel(0x10,  3, "R1",      0xfa61, .table(280), tenths: true),
-        KnownModel(0x55,  4, "X11",     0xfa55, .table(320)),
+        KnownModel(0x10,  3, "R1",      0xfa61, .table(280), tenths: true, lighting: true),
+        KnownModel(0x55,  4, "X11",     0xfa55, .table(320), lighting: true),
         KnownModel(0x4e,  5, "X3 Max",  0x201c, .linearExtended(720, above: 600), sensor: .packed, liftOff: fromPointSevenMillimeters),
         KnownModel(0xb1,  6, "X1",      0x2111, .linearExtended(660, above: 520), sensor: .packed, liftOff: oneOrTwoMillimeters),
         KnownModel(0xbe,  7, "X11 Pro", 0x211d, .table(340), polling: .dual),
-        KnownModel(0x01,  8, "X3 Pro",  0x211f, .linear(520), polling: .extended, sensor: .separate, liftOff: oneOrTwoMillimeters),
+        KnownModel(0x01,  8, "X3 Pro",  0x211f, .linear(520), polling: .extended, sensor: .separate, liftOff: oneOrTwoMillimeters, sleepStep: 10),
         KnownModel(0x03,  9, "V5 SE",   0x2121, .table(340)),
         KnownModel(0x07, 10, "X11 SE",  0x2125, .table(340)),
         KnownModel(0x02, 11, "X8 SE",   0x2120, .table(350, tripled: true)),
@@ -83,15 +105,41 @@ public struct KnownModel: Equatable, Sendable {
     /// otherwise work like the model in the same slot
     // swift-format-ignore
     public static let olderUnits: [KnownModel] = [
-        KnownModel(0x10, 1, "X6 (older version)", 0xfa61, .linear(520), sensor: .separate, liftOff: oneOrTwoMillimeters, tenths: true, marker: 0x81),
+        KnownModel(0x10, 1, "X6 (older version)", 0xfa61, .linear(520), sensor: .plainWithMotionSync, tenths: true, lighting: true, marker: 0x81),
         KnownModel(0x10, 2, "X3 (older version)", 0xfa61, .linear(520), sensor: .separate, liftOff: oneOrTwoMillimeters, tenths: true, marker: 0x80),
     ]
+
+    /// For a write that is read back: tells whether two reports hold the same settings even
+    /// though their bytes differ. Only the DPI report has bytes a mouse may return differently
+    public func holdSameSettings(as key: ReportKey) -> (([UInt8], [UInt8]) -> Bool)? {
+        guard key == .dpi else { return nil }
+        let (encoding, layout) = (dpiEncoding, sensorLayout)
+        return { sent, readBack in
+            guard let a = DPISettings(report: sent, encoding: encoding),
+                  let b = DPISettings(report: readBack, encoding: encoding),
+                  b.checksumOK
+            else { return false }
+            let stagesMatch = zip(a.stages, b.stages).allSatisfy {
+                $0.isEnabled == $1.isEnabled && $0.color == $1.color && $0.dpi == $1.dpi
+                    && ($0.dpi != nil || $0.stored == $1.stored)
+            }
+            return stagesMatch && a.activeStage == b.activeStage
+                && SensorOptions(report: sent, layout: layout) == SensorOptions(report: readBack, layout: layout)
+        }
+    }
+
+    /// Every model a mouse with this model's identifiers can be: the model itself, then the
+    /// older units that carry them
+    public var candidates: [KnownModel] {
+        guard !isOlderUnit else { return [self] }
+        return [self] + KnownModel.olderUnits.filter { $0.id == id }
+    }
 
     /// The older unit the version report reveals, or this model
     public func refined(byVersionReport report: [UInt8]) -> KnownModel {
         guard report.count >= 8 else { return self }
-        let older = KnownModel.olderUnits.first { unit in
-            unit.id == id && report[4..<8].allSatisfy { $0 == unit.versionMarker }
+        let older = candidates.first { unit in
+            unit.isOlderUnit && report[4..<8].allSatisfy { $0 == unit.versionMarker }
         }
         return older ?? self
     }

@@ -38,6 +38,23 @@ final class BackupTests: XCTestCase {
         return Data(#"{"format":"attack-shark-backup","formatVersion":1,"model":"\#(modelName)","reports":{\#(reports)}}"#.utf8)
     }
 
+    func testBackupOfAModelThatSharesItsIdentifiersOnlyFitsThatModel() throws {
+        let r1 = Captured.model
+        let olderX3 = KnownModel.olderUnits[1]
+        let fromR1 = try Backup(data: backup(model: r1).data())
+        let fromOlderX3 = try Backup(data: backup(model: olderX3).data())
+
+        let errors = [
+            thrownError { try self.plan(for: fromR1, on: olderX3) },
+            thrownError { try self.plan(for: fromOlderX3, on: r1) },
+            thrownError { try self.plan(for: fromR1, on: r1) },
+        ]
+
+        XCTAssertEqual(errors[0] as? Backup.RestoreError, .otherModel("Attack Shark R1"))
+        XCTAssertEqual(errors[1] as? Backup.RestoreError, .otherModel("Attack Shark X3 (older version)"))
+        XCTAssertNil(errors[2])
+    }
+
     func testSurvivesBeingSavedAndLoaded() throws {
         let original = backup(macros: [8: [storedMacro]])
 

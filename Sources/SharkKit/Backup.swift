@@ -166,9 +166,11 @@ public struct Backup: Equatable, Sendable {
     /// Either everything in the backup passes its checks or no plan is returned. `current` holds
     /// the mouse's present reports by profile
     public func restorePlan(on model: KnownModel, current: [Int: RawReports], profileInUse: Int) throws -> RestorePlan {
-        guard modelID.map({ $0 == model.id }) ?? (modelName == model.displayName) else {
-            throw RestoreError.otherModel(modelName)
-        }
+        // Models that share a model byte are told apart by name
+        let sharesID = model.isOlderUnit || model.candidates.count > 1
+        guard modelID.map({ $0 == model.id && (!sharesID || modelName == model.displayName) })
+            ?? (modelName == model.displayName)
+        else { throw RestoreError.otherModel(modelName) }
         if let profileSettings, !profileSettings.isValid { throw RestoreError.damaged(.profiles) }
         var writes: [RestorePlan.Write] = []
         for (number, reports) in profiles.sorted(by: { $0.key < $1.key }) {

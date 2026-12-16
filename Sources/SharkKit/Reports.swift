@@ -30,6 +30,9 @@ public struct ReadSpec: Sendable {
 
     public static let all = [version, polling, lighting, dpi, buttons, combined, profiles]
 
+    /// The reports that hold one profile's settings
+    public static let settings = [polling, lighting, dpi, buttons]
+
     public static func spec(for key: ReportKey) -> ReadSpec {
         switch key {
         case .version: version
@@ -80,6 +83,37 @@ public struct ReadSpec: Sendable {
         precondition(id != MouseUSB.bootloaderReport, "Report 0x10 must never be requested.")
         let selector = isPerProfile ? UInt8(profile) : 0
         return [MouseUSB.handshakeReport, id, UInt8(length), 0x00, selector, 0x00, 0x00, 0x00]
+    }
+}
+
+/// The combined report repeats one profile's polling, DPI, lighting and button settings. Some
+/// models return only this report, so their settings are taken from it
+enum CombinedReport {
+    private static let polling = 3
+    /// Where each report's settings start; its checksum follows them, low byte first
+    private static let starts: [(spec: ReadSpec, at: Int, padding: Int)] = [(.dpi, 5, 1), (.lighting, 55, 0), (.buttons, 65, 0)]
+
+    /// The settings reports held in `combined`, each rebuilt as the mouse would return it on its
+    /// own. A part whose checksum does not match is left out
+    static func parts(of combined: [UInt8]) -> RawReports {
+        guard combined.count == ReadSpec.combined.length, combined[0] == ReadSpec.combined.id else { return [:] }
+        var parts = RawReports()
+        let profile = combined[2]
+        let rate = [ReadSpec.polling.id, UInt8(ReadSpec.polling.length), profile, combined[polling], combined[polling + 1]]
+        let pollingReport = rate + [UInt8](repeating: 0, count: ReadSpec.polling.length - rate.count)
+        // An empty report would pass every checksum, so nothing is trusted without a valid rate
+        guard ReadSpec.polling.isPlausible(pollingReport) else { return [:] }
+        parts[.polling] = pollingReport
+        for (spec, start, padding) in starts {
+            guard let checksumIndex = spec.checksumIndex else { continue }
+            let count = checksumIndex - Checksum.firstSummedIndex
+            let checksum = start + count + padding
+            var report = [spec.id, UInt8(spec.length), profile] + combined[start..<(start + count)]
+            report += [combined[checksum + 1], combined[checksum]]
+            report += [UInt8](repeating: 0, count: spec.length - report.count)
+            if spec.isPlausible(report) { parts[spec.key] = report }
+        }
+        return parts
     }
 }
 

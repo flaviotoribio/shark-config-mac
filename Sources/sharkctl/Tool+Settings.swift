@@ -6,9 +6,10 @@ extension Tool {
         guard let current = Polling(report: original, scheme: model.polling) else {
             throw ToolError.missingReport(.polling)
         }
+        let isOffered = forReceiver || model.pollingRates(isWired: mouse.isWired).contains(hertz)
         let new = forReceiver ? current.writeReport(receiverHertz: hertz) : current.writeReport(hertz: hertz)
-        guard let new else {
-            let offered = forReceiver ? model.polling.receiverRates : model.polling.rates
+        guard let new, isOffered else {
+            let offered = forReceiver ? model.polling.receiverRates : model.pollingRates(isWired: mouse.isWired)
             let list = offered.isEmpty ? "no such setting" : offered.map(String.init).joined(separator: ", ")
             throw ToolError.invalid("\(hertz) Hz; this model offers \(list)")
         }
@@ -48,7 +49,9 @@ extension Tool {
 
     func setPower(sleepSteps: Int, deepSleepMinutes: Int, debounceSteps: Int) throws {
         let original = try report(.lighting)
-        guard let lighting = Lighting(report: original) else { throw ToolError.missingReport(.lighting) }
+        guard let lighting = Lighting(report: original, sleepStepSeconds: model.sleepStepSeconds) else {
+            throw ToolError.missingReport(.lighting)
+        }
         var power = PowerSettings(lighting)
         power.sleepSteps = sleepSteps
         power.deepSleepMinutes = deepSleepMinutes
@@ -82,11 +85,17 @@ extension Tool {
     }
 
     func resetProfile() throws {
-        guard let reports = FactoryDefaults.reports(for: model, current: raw) else {
+        guard let reports = FactoryDefaults.reports(for: model, current: raw, isWired: mouse.isWired) else {
             throw ToolError.missingReport(.dpi)
         }
         for (key, report) in reports {
-            _ = try mouse.apply(report, as: key, profile: profile, readingBack: readsBack(key))
+            _ = try mouse.apply(
+                report,
+                as: key,
+                profile: profile,
+                readingBack: readsBack(key),
+                isSame: model.holdSameSettings(as: key)
+            )
             print("reset \(key.rawValue)")
         }
     }

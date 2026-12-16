@@ -24,6 +24,7 @@ struct DPIPane: View {
 
         Section {
             ChecksumWarning(isOK: current.checksumOK)
+            AssumedWarning(keys: [.dpi])
             Picker("Number of Stages", selection: stageCount) {
                 ForEach(1...8, id: \.self) { Text(verbatim: "\($0)").tag($0) }
             }

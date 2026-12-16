@@ -14,6 +14,7 @@ struct LightingPane: View {
             let effect = LightingEffect(lighting)
             Section {
                 ChecksumWarning(isOK: lighting.checksumOK)
+                AssumedWarning(keys: [.lighting])
                 Picker("Mode", selection: Binding(get: { effect.mode }, set: { mode in
                     var new = effect
                     new.mode = mode

@@ -1,6 +1,40 @@
 import XCTest
 @testable import SharkKit
 
+final class SleepStepTests: XCTestCase {
+    func testOneModelCountsItsSleepTimerInTenSeconds() throws {
+        let models = KnownModel.all
+
+        let steps = Dictionary(grouping: models, by: \.sleepStepSeconds).mapValues { $0.map(\.name) }
+
+        XCTAssertEqual(steps[10], ["X3 Pro"])
+        XCTAssertEqual(steps[30]?.count, 17)
+    }
+
+    func testSleepTimerRunsToHalfAnHourWhateverTheStep() throws {
+        let report = Captured.lighting
+
+        let power = try [30, 10].map { try XCTUnwrap(Lighting(report: report, sleepStepSeconds: $0)) }.map(PowerSettings.init)
+
+        XCTAssertEqual(power.map(\.sleepSeconds), [30, 10])
+        XCTAssertEqual(power.map(\.sleepStepRange), [1...60, 1...180])
+    }
+
+    func testSleepStepsBeyondTheModelsRangeAreRefused() throws {
+        var half = PowerSettings(sleepSteps: 61, deepSleepMinutes: 10, debounceSteps: 4)
+        var tenth = PowerSettings(sleepSteps: 61, deepSleepMinutes: 10, debounceSteps: 4, sleepStepSeconds: 10)
+
+        let reports = [half.writeReport(basedOn: Captured.lighting), tenth.writeReport(basedOn: Captured.lighting)]
+        half.sleepSteps = 60
+        tenth.sleepSteps = 181
+
+        XCTAssertNil(reports[0])
+        XCTAssertEqual(reports[1]?[9], 61)
+        XCTAssertNotNil(half.writeReport(basedOn: Captured.lighting))
+        XCTAssertNil(tenth.writeReport(basedOn: Captured.lighting))
+    }
+}
+
 final class LightingTests: XCTestCase {
     func testDecodesACapturedReport() throws {
         let report = Captured.lighting

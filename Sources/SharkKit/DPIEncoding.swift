@@ -31,8 +31,8 @@ public struct DPIEncoding: Equatable, Sendable {
     public static func table(_ maximum: Int, tripled: Bool = false) -> DPIEncoding {
         // From 302 up each pair of positions is stored as the same bytes, so only the first of
         // each pair is offered. In the tripled zone some positions share bytes too; one of each is
-        // kept
-        var positions = Array(1...min(maximum, 301))
+        // kept. Position 301 is not offered: its bytes do not hold the value its place suggests
+        var positions = Array(1...min(maximum, unreliablePosition - 1))
         positions += stride(from: 302, through: min(maximum, 340), by: 2)
         if tripled { positions += [341, 342, 343, 345, 346, 348, 349, 350].filter { $0 <= maximum } }
         return DPIEncoding(.table(tripled: tripled), positions)
@@ -53,8 +53,15 @@ public struct DPIEncoding: Equatable, Sendable {
         for position in positions.reversed() {
             map[DPIEncoding.store(scheme, position: position)] = DPIEncoding.dpi(scheme, position: position)
         }
+        // A mouse holding the unreliable position's bytes shows the value below it
+        if case .table = scheme, let last = positions.last, last > Self.unreliablePosition {
+            let stored = DPIEncoding.store(scheme, position: Self.unreliablePosition)
+            if map[stored] == nil { map[stored] = DPIEncoding.dpi(scheme, position: Self.unreliablePosition - 1) }
+        }
         byStored = map
     }
+
+    private static let unreliablePosition = 301
 
     public static func == (a: DPIEncoding, b: DPIEncoding) -> Bool { a.scheme == b.scheme && a.positions == b.positions }
 

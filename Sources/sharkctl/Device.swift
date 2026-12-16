@@ -35,13 +35,28 @@ final class Device {
     var reportedModelID: UInt8? { status.modelID }
 
     /// By cable the USB product ID names the model. Behind the dongle it is only known once the
-    /// mouse sends a status report
-    func identifyModel() throws -> KnownModel {
-        if let model = mouse.wiredModel { return mouse.refine(model) }
+    /// mouse sends a status report. `chosen` settles it where the mouse cannot say which of
+    /// several models it is
+    func identifyModel(chosen: String? = nil) throws -> KnownModel {
+        let base = try baseModel()
+        if let model = mouse.identify(base) { return model }
+        guard let model = base.candidates.first(where: { Device.keyword(for: $0) == chosen }) else {
+            throw ToolError.ambiguousModel(base.candidates)
+        }
+        return model
+    }
+
+    private func baseModel() throws -> KnownModel {
+        if let model = mouse.wiredModel { return model }
         wait(upTo: 6) { status.modelID != nil }
         guard let id = status.modelID else { throw ToolError.noMouseBehindDongle }
         guard let model = KnownModel.with(id: id) else { throw ToolError.unknownModel(id) }
-        return mouse.refine(model)
+        return model
+    }
+
+    /// A model's name as typed after --model: its first word, in lowercase
+    static func keyword(for model: KnownModel) -> String {
+        model.name.split(separator: " ").first.map { $0.lowercased() } ?? ""
     }
 }
 
@@ -67,7 +82,7 @@ extension Device {
     func printBatteryAndModel() {
         printBattery()
         guard let id = reportedModelID else { return }
-        let name = KnownModel.with(id: id).map(mouse.refine)?.displayName ?? "unknown"
+        let name = KnownModel.with(id: id).map { mouse.identify($0)?.displayName ?? $0.displayName } ?? "unknown"
         printRow("Model", "\(name) (id \(hexString([id])))")
     }
 

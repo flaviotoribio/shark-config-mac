@@ -32,6 +32,15 @@ public enum PollingScheme: Equatable, Sendable {
         }
     }
 
+    /// The report code for the value a rate-change event carries. With positions the low half
+    /// counts into the main rates and the high half into the receiver's, both from 1
+    func code(fromEvent value: UInt8, holdsPositions: Bool) -> UInt8 {
+        guard holdsPositions, self != .dual else { return value }
+        let codes = self == .standard ? Self.standardCodes : Self.extendedCodes
+        let index = Int(value & 0x0f) - 1
+        return codes.indices.contains(index) ? codes[index] : 0
+    }
+
     func receiverHertz(code: UInt8) -> Int? {
         self == .dual ? Self.rate(in: Self.highSpeedRates, position: code >> 4) : nil
     }

@@ -6,15 +6,19 @@ struct Tool {
     let device: Device
     let model: KnownModel
     let profile: Int
+    /// What the mouse returned, with the model's defaults in place of the settings it did not
     let raw: RawReports
+    /// The settings reports the mouse did not return
+    let assumed: Set<ReportKey>
 
     var mouse: MouseConnection { device.mouse }
 
-    init(device: Device, profile requested: Int?) throws {
+    init(device: Device, profile requested: Int?, model chosen: String?) throws {
         self.device = device
-        model = try device.identifyModel()
+        model = try device.identifyModel(chosen: chosen)
         profile = requested ?? device.mouse.activeProfile()
-        raw = try device.mouse.readAll(for: model, profile: profile)
+        let read = device.mouse.readAll(for: model, profile: profile)
+        (raw, assumed) = FactoryDefaults.completing(read, for: model, isWired: device.mouse.isWired)
     }
 
     func run(_ command: Command) throws {
@@ -64,15 +68,28 @@ struct Tool {
     /// The button report to change. A model that can't return it gets its default layout
     var buttonReport: [UInt8] { raw[.buttons] ?? model.buttonLayout.defaultReport }
 
-    func readsBack(_ key: ReportKey) -> Bool { key != .buttons || model.readsButtons }
+    func readsBack(_ key: ReportKey) -> Bool { !assumed.contains(key) && (key != .buttons || model.readsButtons) }
 
-    /// Sends `new`, printing the report before, as sent and as read back
+    /// A change to a report the mouse did not return replaces every setting in that report
+    func warnIfAssumed(_ key: ReportKey) {
+        guard assumed.contains(key), key != .buttons || model.readsButtons else { return }
+        printError("The mouse did not return its \(key.rawValue) report: the other settings in it are sent as defaults.")
+    }
+
+    /// Sends `new`, printing the report before, as sent and as the mouse holds it
     @discardableResult
     func apply(_ new: [UInt8], replacing original: [UInt8], as key: ReportKey) throws -> [UInt8] {
-        print("before  \(hexString(original))")
+        warnIfAssumed(key)
+        print("before  \(hexString(original))\(assumed.contains(key) ? "   (defaults)" : "")")
         print("sending \(hexString(new))")
-        let readBack = try mouse.apply(new, as: key, profile: profile, readingBack: readsBack(key))
-        print("after   \(hexString(readBack))")
-        return readBack
+        let result = try mouse.apply(
+            new,
+            as: key,
+            profile: profile,
+            readingBack: readsBack(key),
+            isSame: model.holdSameSettings(as: key)
+        )
+        print("after   \(hexString(result))")
+        return result
     }
 }

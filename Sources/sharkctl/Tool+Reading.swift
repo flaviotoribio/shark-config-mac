@@ -5,7 +5,8 @@ extension Tool {
     func printRaw() {
         for spec in ReadSpec.all {
             guard let bytes = raw[spec.key] else { continue }
-            print("\(spec.key.rawValue) (report \(String(format: "%02x", spec.id)))")
+            let note = assumed.contains(spec.key) ? ", not returned by the mouse: defaults" : ""
+            print("\(spec.key.rawValue) (report \(String(format: "%02x", spec.id))\(note))")
             print(hexString(bytes), terminator: "\n\n")
         }
     }
@@ -21,6 +22,11 @@ extension Tool {
         settings.lighting.map(printLighting)
         settings.buttons.map(printButtons)
         if let profiles = settings.profiles { printRow("Profile", "\(profiles.current) of \(profiles.count)") }
+        let missing = ReadSpec.settings.map(\.key).filter { assumed.contains($0) && ($0 != .buttons || model.readsButtons) }
+        if !missing.isEmpty {
+            let names = missing.map(\.rawValue).joined(separator: ", ")
+            printError("Not returned by the mouse, shown as the model's defaults: \(names).")
+        }
     }
 
     private func printPolling(_ polling: Polling) {

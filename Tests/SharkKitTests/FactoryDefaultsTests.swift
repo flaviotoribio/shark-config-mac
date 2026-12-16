@@ -78,10 +78,10 @@ final class FactoryDefaultsTests: XCTestCase {
     }
 
     func testModelsThatShipDifferentlyKeepTheirOwnDefaults() throws {
-        let current = SensorOptions(angleSnap: true, rippleControl: true, motionSync: false)
+        let models = [model(slot: 1), model(slot: 2)]
 
-        let first = FactoryDefaults.sensor(for: model(slot: 1), current: current)
-        let second = FactoryDefaults.sensor(for: model(slot: 2), current: current)
+        let first = FactoryDefaults.sensor(for: models[0])
+        let second = FactoryDefaults.sensor(for: models[1])
         let fastColors = FactoryDefaults.dpi(for: model(slot: 8)).stages.map(\.color)
 
         XCTAssertEqual(first, SensorOptions(angleSnap: false, rippleControl: false, motionSync: true))
@@ -122,6 +122,29 @@ final class ButtonLayoutTests: XCTestCase {
             XCTAssertFalse(layout.controls.contains { layout.defaultBinding(forSlot: $0.slot).isModeKey }, model.displayName)
             XCTAssertEqual(Set(layout.controls.map(\.slot)).count, layout.controls.count, model.displayName)
         }
+    }
+
+    func testButtonsOnOfferAreTheOnesEachModelLetsYouReassign() {
+        let models = KnownModel.all
+
+        let slots = models.map { $0.buttonLayout.controls.map(\.slot) }
+
+        XCTAssertEqual(slots[0], [1, 2, 3, 7, 8, 5, 6])
+        XCTAssertEqual(slots[2], [1, 2, 3, 7, 8, 4])
+        XCTAssertEqual(slots[5], [1, 2, 3, 6, 5, 4])
+        XCTAssertEqual(slots[16], [1, 2, 3, 5, 4])
+        for index in [1, 3, 4, 7, 9] { XCTAssertEqual(slots[index], [1, 2, 3, 7, 8], models[index].name) }
+        for index in [6, 8, 10, 11, 12, 13, 14] { XCTAssertEqual(slots[index].sorted(), [1, 2, 3, 5, 6], models[index].name) }
+        for index in [15, 17] { XCTAssertEqual(slots[index], [1, 2, 3, 4, 5], models[index].name) }
+    }
+
+    func testThreeModelsRepeatTheirButtonsInTheCombinedReport() {
+        let models = KnownModel.all
+
+        let repeating = models.filter(\.buttonLayout.isInCombinedReport)
+
+        XCTAssertEqual(repeating.map(\.name), ["V3 Pro", "V6", "V3"])
+        XCTAssertFalse(repeating.contains(where: \.readsButtons))
     }
 
     func testOnlyTheR1ReportsItsButtons() {

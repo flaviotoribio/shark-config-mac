@@ -97,8 +97,13 @@ public struct DPIDraft: Equatable, Sendable {
     }
 
     /// Starts from the report read from the mouse and replaces only the stage data, so every other
-    /// byte is sent back unchanged
-    public func writeReport(basedOn original: [UInt8], encoding: DPIEncoding) -> [UInt8]? {
+    /// byte is sent back unchanged. `clearingUnusedStages` stores zeros in the stages that are off,
+    /// as a new mouse holds them
+    public func writeReport(
+        basedOn original: [UInt8],
+        encoding: DPIEncoding,
+        clearingUnusedStages: Bool = false
+    ) -> [UInt8]? {
         let spec = ReadSpec.dpi
         guard original.count == spec.length,
               original[0] == spec.id,
@@ -115,8 +120,11 @@ public struct DPIDraft: Equatable, Sendable {
         for (i, stage) in stages.enumerated() {
             // A stage that is off and holds bytes this app cannot decode
             // (normally zeros: never set) keeps them exactly as they were
-            let keepsStoredBytes = i >= stageCount && current.stages[i].dpi == nil
-            guard let stored = keepsStoredBytes ? current.stages[i].stored : encoding.encode(dpi: stage.dpi)
+            let isUnused = i >= stageCount
+            let keepsStoredBytes = isUnused && current.stages[i].dpi == nil
+            let empty = DPIEncoding.Stored(low: 0, high: 0, flagA: false, flagB: false)
+            guard let stored = isUnused && clearingUnusedStages
+                ? empty : keepsStoredBytes ? current.stages[i].stored : encoding.encode(dpi: stage.dpi)
             else { return nil }
             d[Layout.lowBytes + i] = stored.low
             d[Layout.highBytes + i] = stored.high

@@ -22,8 +22,10 @@ public struct Lighting: Equatable, Sendable {
     /// 1 to 8
     public let brightness: Int
     public let color: RGB
-    /// Idle time before the mouse sleeps, in seconds (stored in half-minute steps)
+    /// Idle time before the mouse sleeps, in seconds
     public let sleepSeconds: Int
+    /// What one stored step of the sleep timer is worth: half a minute on most models
+    public let sleepStepSeconds: Int
     /// Idle time before deep sleep, in minutes
     public let deepSleepMinutes: Int
     /// Button debounce
@@ -34,13 +36,14 @@ public struct Lighting: Equatable, Sendable {
         Lighting.modeNames.indices.contains(mode) ? Lighting.modeNames[mode] : "Unknown Mode \(mode)"
     }
 
-    public init?(report d: [UInt8]) {
+    public init?(report d: [UInt8], sleepStepSeconds: Int = 30) {
         guard d.count >= ReadSpec.lighting.length else { return nil }
+        self.sleepStepSeconds = sleepStepSeconds
         mode = Int(d[3] >> 4)
         speed = 9 - Int(d[4] & 0x0f)
         brightness = Int(d[5] & 0x0f)
         color = RGB(r: d[6], g: d[7], b: d[8])
-        sleepSeconds = Int(d[9]) * 30
+        sleepSeconds = Int(d[9]) * sleepStepSeconds
         deepSleepMinutes = Int(d[4] & 0xf0 | d[5] >> 4)
         debounceMilliseconds = Int(d[10]) * 2
         checksumOK = Checksum.matches(d, at: ReadSpec.lighting.checksumIndex!)
@@ -49,28 +52,32 @@ public struct Lighting: Equatable, Sendable {
 
 /// The sleep timers and button debounce, which share report 05 with the lighting bytes
 public struct PowerSettings: Equatable, Sendable {
-    /// Sleep timer in half-minute steps: 1 (30 seconds) to 60 (30 minutes)
+    /// Sleep timer in steps of `sleepStepSeconds`, up to 30 minutes
     public var sleepSteps: Int
+    public var sleepStepSeconds: Int
     /// Deep-sleep timer in minutes, 1 to 60
     public var deepSleepMinutes: Int
     /// Debounce in 2 ms steps: 2 (4 ms) to 25 (50 ms)
     public var debounceSteps: Int
 
-    public static let sleepStepRange = 1...60
+    public var sleepStepRange: ClosedRange<Int> { 1...(Self.longestSleepSeconds / sleepStepSeconds) }
+    private static let longestSleepSeconds = 1800
     public static let deepSleepRange = 1...60
     public static let debounceStepRange = 2...25
 
-    public var sleepSeconds: Int { sleepSteps * 30 }
+    public var sleepSeconds: Int { sleepSteps * sleepStepSeconds }
     public var debounceMilliseconds: Int { debounceSteps * 2 }
 
-    public init(sleepSteps: Int, deepSleepMinutes: Int, debounceSteps: Int) {
+    public init(sleepSteps: Int, deepSleepMinutes: Int, debounceSteps: Int, sleepStepSeconds: Int = 30) {
         self.sleepSteps = sleepSteps
+        self.sleepStepSeconds = sleepStepSeconds
         self.deepSleepMinutes = deepSleepMinutes
         self.debounceSteps = debounceSteps
     }
 
     public init(_ lighting: Lighting) {
-        sleepSteps = lighting.sleepSeconds / 30
+        sleepSteps = lighting.sleepSeconds / lighting.sleepStepSeconds
+        sleepStepSeconds = lighting.sleepStepSeconds
         deepSleepMinutes = lighting.deepSleepMinutes
         debounceSteps = lighting.debounceMilliseconds / 2
     }
@@ -80,7 +87,7 @@ public struct PowerSettings: Equatable, Sendable {
         let spec = ReadSpec.lighting
         guard original.count == spec.length,
               original[0] == spec.id,
-              PowerSettings.sleepStepRange.contains(sleepSteps),
+              sleepStepRange.contains(sleepSteps),
               PowerSettings.deepSleepRange.contains(deepSleepMinutes),
               PowerSettings.debounceStepRange.contains(debounceSteps)
         else { return nil }

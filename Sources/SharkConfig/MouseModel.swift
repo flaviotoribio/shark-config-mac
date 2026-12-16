@@ -10,6 +10,8 @@ final class MouseModel: ObservableObject {
         case waitingForMouse
         /// A mouse the app recognizes but cannot configure; only the battery is shown
         case unsupported
+        /// The mouse could be one of several models and did not say which
+        case choosingModel
         case reading
         case ready
         case failed(String)
@@ -18,6 +20,13 @@ final class MouseModel: ObservableObject {
     @Published private(set) var phase: Phase = .searching
     @Published private(set) var settings: MouseSettings?
     @Published private(set) var raw: RawReports?
+    /// The settings reports the mouse did not return. The window shows the model's defaults for
+    /// them, then whatever was sent since
+    @Published private(set) var assumed: Set<ReportKey> = []
+    /// Reports sent that the mouse neither returned nor confirmed
+    @Published private(set) var unconfirmed: Set<ReportKey> = []
+    /// The models the mouse may be while it has not said which
+    @Published private(set) var modelChoices: [KnownModel] = []
     @Published private(set) var battery: Battery?
     @Published private(set) var deviceName = ""
     @Published private(set) var isWired = true
@@ -35,16 +44,35 @@ final class MouseModel: ObservableObject {
     private let monitor = MouseMonitor()
     private var mouse: MouseConnection?
     private var readNumber = 0
-    /// For a model that can't report its buttons: the layout last sent, or nil for its defaults
-    private var buttonsSent: [UInt8]?
+    /// The model the mouse's identifiers name; an older unit carries another model's
+    private var baseModel: KnownModel?
+    /// The user's answer where the mouse could not say which model it is
+    private var chosenModel: KnownModel?
+    /// What the mouse said it is, kept for a read it leaves unanswered
+    private var identifiedModel: KnownModel?
+    /// Whether the mouse has returned anything since it was connected
+    private var hasAnswered = false
+    /// For each report the mouse can't return: what was last sent
+    private var sent: RawReports = [:]
     /// Macros sent to a mouse that cannot report them, by button slot
     private var macrosSent: [Int: Macro] = [:]
 
-    var canRefresh: Bool { mouse != nil && phase != .reading && knownModel != nil }
+    var canRefresh: Bool { mouse != nil && phase != .reading && baseModel != nil }
     var canReconnect: Bool { mouse != nil && !isWriting && !isDemo }
     var canWrite: Bool { mouse != nil && !isWriting && phase == .ready }
     private var activeProfile: Int { settings?.profiles?.current ?? 1 }
     private var readsButtons: Bool { knownModel?.readsButtons ?? true }
+    /// Whether the mouse answered no read at all
+    var isSilent: Bool { raw != nil && assumed.isSuperset(of: [.polling, .lighting, .dpi]) && settings?.version == nil }
+
+    /// Whether a report was left out by the mouse, as opposed to one its model never returns
+    func isMissing(_ key: ReportKey) -> Bool {
+        assumed.contains(key) && (key != .buttons || readsButtons)
+    }
+
+    private func readsBack(_ key: ReportKey) -> Bool {
+        !assumed.contains(key) && (key != .buttons || readsButtons)
+    }
     var macroFormat: MacroFormat { knownModel?.macroFormat ?? .standard }
 
     func canHoldMacro(slot: Int) -> Bool {
@@ -90,6 +118,10 @@ final class MouseModel: ObservableObject {
         battery = nil
         unknownModelID = nil
         knownModel = best?.wiredModel
+        baseModel = knownModel
+        chosenModel = nil
+        identifiedModel = nil
+        hasAnswered = false
         deviceDetails = best?.details
         forgetSettings()
         guard let best else {
@@ -109,6 +141,10 @@ final class MouseModel: ObservableObject {
     private func identify(_ modelID: UInt8) {
         guard mouse?.wiredModel == nil, knownModel?.id != modelID, unknownModelID != modelID else { return }
         knownModel = KnownModel.with(id: modelID)
+        baseModel = knownModel
+        chosenModel = nil
+        identifiedModel = nil
+        hasAnswered = false
         unknownModelID = knownModel == nil ? modelID : nil
         forgetSettings()
         if knownModel != nil {
@@ -119,36 +155,56 @@ final class MouseModel: ObservableObject {
     }
 
     private func forgetSettings() {
-        buttonsSent = nil
+        sent = [:]
         macrosSent = [:]
         settings = nil
         raw = nil
+        assumed = []
+        unconfirmed = []
+        modelChoices = []
         dpiDraft = nil
         lastRead = nil
         readNumber += 1  // discards a read still in flight
     }
 
-    func refresh() {
-        guard let mouse, let model = knownModel else { return }
+    /// `askingAgain` also retries the reports the mouse left unanswered before
+    func refresh(askingAgain: Bool = false) {
+        guard let mouse, let base = baseModel else { return }
         // A result is only used if no newer read has started since
         readNumber += 1
         let number = readNumber
+        let (chosen, known) = (chosenModel, identifiedModel)
         phase = .reading
         Task {
-            let result = await Task.detached {
-                Result {
-                    let refined = mouse.refine(model)
-                    return (refined, try mouse.readAll(for: refined, profile: mouse.activeProfile()))
-                }
+            let result = await Task.detached { () -> (model: KnownModel, wasIdentified: Bool, raw: RawReports)? in
+                if askingAgain { mouse.forgetUnanswered() }
+                let identified = mouse.identify(base)
+                guard let model = identified ?? known ?? chosen else { return nil }
+                return (model, identified != nil, mouse.readAll(for: model, profile: mouse.activeProfile()))
             }.value
             guard number == readNumber else { return }
-            switch result {
-            case .success(let (refined, raw)):
-                knownModel = refined
-                show(raw)
-            case .failure(let error): phase = .failed(error.localizedDescription)
+            guard let result else {
+                modelChoices = base.candidates
+                phase = .choosingModel
+                return
             }
+            if result.wasIdentified { identifiedModel = result.model }
+            if result.model != knownModel { sent = [:] }
+            knownModel = result.model
+            // A mouse that answered before is asleep or gone, not one that never answers
+            if result.raw.isEmpty, hasAnswered {
+                phase = .failed(MouseError.stoppedAnswering.localizedDescription)
+                return
+            }
+            hasAnswered = hasAnswered || !result.raw.isEmpty
+            show(result.raw)
         }
+    }
+
+    /// Settles which model the mouse is when it could not say so itself
+    func choose(_ model: KnownModel) {
+        chosenModel = model
+        refresh()
     }
 
     // MARK: Changing settings
@@ -166,18 +222,27 @@ final class MouseModel: ObservableObject {
         guard let report, let mouse, canWrite, report != raw?[key] || change != nil else { return }
         let before = raw?[key]
         let profile = activeProfile
-        let readsBack = key != .buttons || readsButtons
+        let readsBack = readsBack(key)
+        let isSame = knownModel?.holdSameSettings(as: key)
         show(report, for: key)
         isWriting = true
         Task {
             let result = await Task.detached {
-                Result { try change?(mouse) ?? mouse.apply(report, as: key, profile: profile, readingBack: readsBack) }
+                Result {
+                    try change?(mouse)
+                        ?? mouse.apply(report, as: key, profile: profile, readingBack: readsBack, isSame: isSame)
+                }
             }.value
             isWriting = false
             guard mouse === self.mouse else { return }
             switch result {
-            case .success(let readBack):
-                show(readBack, for: key)
+            case .success(let stored):
+                unconfirmed.remove(key)
+                show(stored, for: key)
+                done?()
+            case .failure(MouseError.notConfirmed) where !readsBack:
+                // Nothing tells whether the mouse took it, so the window keeps what was sent
+                unconfirmed.insert(key)
                 done?()
             case .failure(let error):
                 if let before { show(before, for: key) }
@@ -188,7 +253,7 @@ final class MouseModel: ObservableObject {
 
     private func show(_ report: [UInt8], for key: ReportKey) {
         raw?[key] = report
-        if key == .buttons, !readsButtons { buttonsSent = report }
+        if assumed.contains(key) { sent[key] = report }
         if let raw, let knownModel { settings = MouseSettings(raw: raw, model: knownModel) }
     }
 
@@ -277,7 +342,7 @@ final class MouseModel: ObservableObject {
         }
         guard let report = buttonReport(assigning: .macro(number: number), toSlot: slot) else { return }
         let profile = activeProfile
-        let readsBack = readsButtons
+        let readsBack = readsBack(.buttons)
         let format = model.macroFormat
         send(report, as: .buttons, then: { [weak self] in self?.macrosSent[slot] = macro }, using: { mouse in
             try mouse.apply(macro: macroReports, format: format)
@@ -290,7 +355,7 @@ final class MouseModel: ObservableObject {
     /// Switches the mouse to another on-board profile and shows that profile's settings
     func selectProfile(_ number: Int) {
         guard var profiles = settings?.profiles, profiles.current != number else { return }
-        buttonsSent = nil
+        sent = [:]
         profiles.current = number
         change(to: profiles) { [weak self] in self?.refresh() }
     }
@@ -308,11 +373,14 @@ final class MouseModel: ObservableObject {
     }
 
     private func show(_ raw: RawReports) {
-        self.raw = raw
-        if raw[.buttons] == nil, let model = knownModel, !model.readsButtons {
-            self.raw?[.buttons] = buttonsSent ?? model.buttonLayout.defaultReport
-        }
-        settings = knownModel.map { MouseSettings(raw: self.raw ?? raw, model: $0) }
+        guard let model = knownModel else { return }
+        var (completed, assumed) = FactoryDefaults.completing(raw, for: model, isWired: isWired)
+        for key in assumed { completed[key] = sent[key] ?? completed[key] }
+        sent = sent.filter { assumed.contains($0.key) }
+        unconfirmed.formIntersection(assumed)
+        self.assumed = assumed
+        self.raw = completed
+        settings = MouseSettings(raw: completed, model: model)
         revertDPI()
         lastRead = Date()
         phase = .ready
@@ -332,17 +400,30 @@ final class MouseModel: ObservableObject {
             if wasFollowing, let count = dpiDraft?.stageCount, stage < count {
                 dpiDraft?.activeStage = stage
             }
-        case .polling(let code):
-            settings?.polling = Polling(code: code, scheme: knownModel?.polling ?? .standard)
+        case .polling(let value):
+            settings?.polling = knownModel?.polling(fromEvent: value)
+            confirmPollingRate()
         case .lightMode(let mode):
             settings?.lighting?.mode = mode
         case .profile(let index):
             if settings?.profiles?.current != index + 1, !isWriting {
-                buttonsSent = nil
+                sent = [:]
                 refresh()
             }
         case .commandResult, .unknown:
             break
+        }
+    }
+
+    /// Models differ in what a rate-change event carries, so the report itself is read where the
+    /// mouse returns it
+    private func confirmPollingRate() {
+        guard let mouse, !assumed.contains(.polling), !isWriting else { return }
+        let profile = activeProfile
+        Task {
+            let report = await Task.detached { mouse.readReport(.polling, profile: profile) }.value
+            guard let report, mouse === self.mouse, !isWriting, phase == .ready else { return }
+            show(report, for: .polling)
         }
     }
 
@@ -369,7 +450,7 @@ final class MouseModel: ObservableObject {
         Task {
             let result = await Task.detached {
                 Result {
-                    let contents = try mouse?.readEverything(for: model) ?? (profiles: [profileInUse: raw], macros: [:])
+                    let contents = mouse?.readEverything(for: model) ?? (profiles: [profileInUse: raw], macros: [:])
                     let profileSettings = contents.profiles[1]?[.profiles].flatMap(ProfileSettings.init(report:))
                     let backup = Backup(
                         model: model,
@@ -403,7 +484,7 @@ final class MouseModel: ObservableObject {
             let checked = await Task.detached {
                 Result {
                     let backup = try Backup(data: Data(contentsOf: url))
-                    let current = try mouse.readEverything(for: model).profiles
+                    let current = mouse.readEverything(for: model).profiles
                     return (backup, try backup.restorePlan(on: model, current: current, profileInUse: profileInUse))
                 }
             }.value
@@ -416,7 +497,7 @@ final class MouseModel: ObservableObject {
                 isWriting = false
                 return
             }
-            buttonsSent = nil
+            sent = [:]
             let result = await Task.detached { Result { try mouse.restore(plan, for: model) } }.value
             isWriting = false
             if case .failure(let error) = result { writeError = error.localizedDescription }
@@ -459,7 +540,7 @@ final class MouseModel: ObservableObject {
               let mouse,
               let model = knownModel,
               let raw,
-              let reports = FactoryDefaults.reports(for: model, current: raw)
+              let reports = FactoryDefaults.reports(for: model, current: raw, isWired: isWired)
         else { return }
         let confirmation = NSAlert()
         confirmation.alertStyle = .warning
@@ -469,7 +550,7 @@ final class MouseModel: ObservableObject {
         confirmation.addButton(withTitle: "Reset")
         confirmation.addButton(withTitle: "Cancel")
         guard confirmation.runModal() == .alertFirstButtonReturn else { return }
-        buttonsSent = nil
+        sent = [:]
         write(reports, to: mouse)
     }
 
@@ -484,7 +565,7 @@ final class MouseModel: ObservableObject {
         confirmation.addButton(withTitle: "Reset Everything")
         confirmation.addButton(withTitle: "Cancel")
         guard confirmation.runModal() == .alertFirstButtonReturn else { return }
-        buttonsSent = nil
+        sent = [:]
         isWriting = true
         Task {
             let result = await Task.detached { Result { try mouse.resetEverything(for: model) } }.value
@@ -496,18 +577,30 @@ final class MouseModel: ObservableObject {
 
     private func write(_ reports: [(key: ReportKey, report: [UInt8])], to mouse: MouseConnection) {
         let profile = activeProfile
-        let readsButtons = readsButtons
+        let unreadable = Set(reports.map(\.key).filter { !readsBack($0) })
+        let model = knownModel
         isWriting = true
         Task {
             let result = await Task.detached {
                 Result {
                     for (key, report) in reports {
-                        _ = try mouse.apply(report, as: key, profile: profile, readingBack: key != .buttons || readsButtons)
+                        do {
+                            _ = try mouse.apply(
+                                report,
+                                as: key,
+                                profile: profile,
+                                readingBack: !unreadable.contains(key),
+                                isSame: model?.holdSameSettings(as: key)
+                            )
+                        } catch MouseError.notConfirmed where unreadable.contains(key) {
+                            // Sent, with nothing to tell whether the mouse took it
+                        }
                     }
                 }
             }.value
             isWriting = false
             if case .failure(let error) = result { writeError = error.localizedDescription }
+            for (key, report) in reports where unreadable.contains(key) { sent[key] = report }
             refresh()
         }
     }

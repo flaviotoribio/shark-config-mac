@@ -14,7 +14,7 @@ func run(_ invocation: Invocation) throws {
     switch invocation.command {
     case .battery: device.printBatteryAndModel()
     case .reconnect: try device.reconnect()
-    default: try Tool(device: device, profile: invocation.profile).run(invocation.command)
+    default: try Tool(device: device, profile: invocation.profile, model: invocation.model).run(invocation.command)
     }
 }
 

@@ -49,7 +49,7 @@ struct ContentView: View {
         NavigationSplitView(columnVisibility: .constant(.all)) {
             List(selection: $pane) {
                 Section("Mouse") {
-                    ForEach(Pane.main) { Label($0.title, systemImage: $0.symbol).tag($0) }
+                    ForEach(mainPanes) { Label($0.title, systemImage: $0.symbol).tag($0) }
                 }
                 Section("Advanced") {
                     ForEach(Pane.advanced) { Label($0.title, systemImage: $0.symbol).tag($0) }
@@ -87,7 +87,7 @@ struct ContentView: View {
 
                         // While busy the button shows a spinner in place of its
                         // icon, so the toolbar never changes width
-                        Button { model.refresh() } label: {
+                        Button { model.refresh(askingAgain: true) } label: {
                             Label("Read Again", systemImage: "arrow.clockwise")
                                 .opacity(isBusy ? 0 : 1)
                                 .overlay { if isBusy { ProgressView().controlSize(.small) } }
@@ -113,6 +113,7 @@ struct ContentView: View {
         // An open color panel belongs to one color button; it goes away with the page it was on
         .onChange(of: pane) { NSColorPanel.shared.close() }
         .onChange(of: model.settings?.profiles?.current) { NSColorPanel.shared.close() }
+        .onChange(of: mainPanes) { if let pane, !(mainPanes + Pane.advanced).contains(pane) { self.pane = .overview } }
         .alert("The Change Wasn't Applied", isPresented: writeErrorShown) {
             Button("OK") {}
         } message: {
@@ -125,6 +126,11 @@ struct ContentView: View {
     }
 
     private var isBusy: Bool { model.phase == .reading || model.isWriting }
+
+    /// Lighting is left out for a model without a lighting effect
+    private var mainPanes: [Pane] {
+        Pane.main.filter { $0 != .lighting || model.knownModel?.hasLighting != false }
+    }
 
     private var subtitle: String {
         if model.isDemo { return "Demo data" }
@@ -156,7 +162,18 @@ struct ContentView: View {
                 } description: {
                     Text(message)
                 } actions: {
-                    Button("Try Again") { model.refresh() }.disabled(!model.canRefresh)
+                    Button("Try Again") { model.refresh(askingAgain: true) }.disabled(!model.canRefresh)
+                }
+            case .choosingModel:
+                ContentUnavailableView {
+                    Label("Which Mouse Is This?", systemImage: "questionmark.circle")
+                } description: {
+                    Text("These models identify themselves the same way, and this mouse did not answer the read that tells them apart. Choosing the wrong one stores wrong DPI values.")
+                } actions: {
+                    ForEach(model.modelChoices, id: \.displayName) { choice in
+                        Button(choice.displayName) { model.choose(choice) }
+                    }
+                    Button("Try Again") { model.refresh(askingAgain: true) }.disabled(!model.canRefresh)
                 }
             case .reading:
                 ProgressView("Reading settings…")
@@ -195,6 +212,26 @@ struct ChecksumWarning: View {
     var body: some View {
         if !isOK {
             Label("This data failed its checksum and may be wrong.", systemImage: "exclamationmark.triangle.fill")
+                .foregroundStyle(.orange)
+        }
+    }
+}
+
+/// A row shown where the mouse did not return the settings a section holds
+struct AssumedWarning: View {
+    @EnvironmentObject private var model: MouseModel
+    let keys: [ReportKey]
+
+    var body: some View {
+        if keys.contains(where: model.isMissing) {
+            Label(
+                "The mouse did not return these settings. They show the factory defaults, then what this app sent, and a change here sends all of them.",
+                systemImage: "exclamationmark.triangle.fill"
+            )
+            .foregroundStyle(.orange)
+        }
+        if keys.contains(where: model.unconfirmed.contains) {
+            Label("The mouse did not confirm the last change.", systemImage: "questionmark.circle.fill")
                 .foregroundStyle(.orange)
         }
     }

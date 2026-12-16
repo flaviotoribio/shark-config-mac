@@ -46,7 +46,7 @@ final class KnownModelTests: XCTestCase {
         XCTAssertEqual(names, ["X6 (older version)", "X3 (older version)", "R1"])
     }
 
-    func testOlderUnitsWorkLikeTheModelInTheirSlotButKeepSensorOptionsApart() {
+    func testOlderUnitsWorkLikeTheModelInTheirSlot() {
         for unit in KnownModel.olderUnits {
             let current = model(slot: unit.slot)
 
@@ -55,8 +55,36 @@ final class KnownModelTests: XCTestCase {
             XCTAssertEqual(refinedAgain, unit)
             XCTAssertEqual(unit.dpiEncoding, current.dpiEncoding)
             XCTAssertEqual(unit.buttonLayout, current.buttonLayout)
-            XCTAssertEqual(unit.sensorLayout, .separate)
+            XCTAssertEqual(unit.macroFormat, current.macroFormat)
         }
+    }
+
+    func testOnlyTheOlderX3HasALiftOffSetting() {
+        let units = KnownModel.olderUnits
+
+        let layouts = units.map(\.sensorLayout)
+
+        XCTAssertEqual(units.map(\.name), ["X6 (older version)", "X3 (older version)"])
+        XCTAssertEqual(layouts, [.plainWithMotionSync, .separate])
+        XCTAssertEqual(units.map(\.liftOffDistances.count), [0, 2])
+    }
+
+    func testOnlyThreeModelsHaveALightingEffect() {
+        let models = KnownModel.all + KnownModel.olderUnits
+
+        let lit = models.filter(\.hasLighting)
+
+        XCTAssertEqual(lit.map(\.name), ["X6", "R1", "X11", "X6 (older version)"])
+    }
+
+    func testOnlyTheR1SharesItsIdentifiers() {
+        let models = KnownModel.all
+
+        let shared = models.filter { $0.candidates.count > 1 }
+
+        XCTAssertEqual(shared.map(\.name), ["R1"])
+        XCTAssertEqual(shared[0].candidates.map(\.name), ["R1", "X6 (older version)", "X3 (older version)"])
+        XCTAssertEqual(KnownModel.olderUnits.map(\.candidates.count), [1, 1])
     }
 
     func testOtherModelsAreNeverTakenForAnOlderUnit() {

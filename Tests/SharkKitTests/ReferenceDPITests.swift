@@ -51,7 +51,7 @@ final class ReferenceDPITests: XCTestCase {
             let offered = Set(model.dpiEncoding.values)
 
             let offeredBytes = Set(rows.filter { offered.contains($0.dpi) }.map(\.storedBytes))
-            let skipped = rows.filter { !offered.contains($0.dpi) }
+            let skipped = rows.filter { !offered.contains($0.dpi) && $0.position != 301 }
 
             for row in skipped {
                 XCTAssertTrue(
@@ -73,6 +73,21 @@ final class ReferenceDPITests: XCTestCase {
 
                 XCTAssertNotNil(decoded, "slot \(model.slot), position \(row.position)")
             }
+        }
+    }
+
+    func testUnreliablePositionIsNotOfferedAndReadsAsTheOneBelow() throws {
+        let reference = try ReferenceDPIVectors.load()
+        let models = [4, 7, 9, 10, 11, 14, 15, 16, 17, 18].map(model(slot:))
+
+        for model in models {
+            let row = try XCTUnwrap(reference.slots[String(model.slot)]?.first { $0.position == 301 })
+            let stored = DPIEncoding.Stored(low: row.low, high: row.high, flagA: row.flagA == 1, flagB: row.flagB == 1)
+
+            let decoded = model.dpiEncoding.decode(stored)
+
+            XCTAssertFalse(model.dpiEncoding.values.contains(row.dpi), model.name)
+            XCTAssertEqual(decoded, 20000, model.name)
         }
     }
 

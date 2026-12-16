@@ -26,6 +26,31 @@ final class InvocationTests: XCTestCase {
         XCTAssertEqual(invocations.map(\.command), [.dpi(stage: 1, dpi: 800), .dpi(stage: 1, dpi: 800)])
     }
 
+    func testModelOptionIsTakenInLowercase() throws {
+        let line = ["polling", "500", "--model", "X6"]
+
+        let invocation = try Invocation(arguments: line)
+
+        XCTAssertEqual(invocation.model, "x6")
+        XCTAssertEqual(invocation.command, .polling(hertz: 500, forReceiver: false))
+    }
+
+    func testModelOptionNeedsAName() {
+        let line = ["read", "--model"]
+
+        let error = thrownError { try Invocation(arguments: line) }
+
+        XCTAssertTrue(error is UsageError)
+    }
+
+    func testModelsThatShareIdentifiersHaveDistinctKeywords() {
+        let candidates = KnownModel.with(id: 0x10)!.candidates
+
+        let keywords = candidates.map(Device.keyword)
+
+        XCTAssertEqual(keywords, ["r1", "x6", "x3"])
+    }
+
     func testProfileOptionNeedsANumber() {
         let lines = ["--profile", "--profile two read"]
 

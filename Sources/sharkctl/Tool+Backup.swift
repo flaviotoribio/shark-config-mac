@@ -3,7 +3,7 @@ import SharkKit
 
 extension Tool {
     func saveBackup(to path: String) throws {
-        let contents = try mouse.readEverything(for: model)
+        let contents = mouse.readEverything(for: model)
         let backup = Backup(
             model: model,
             deviceName: mouse.name,
@@ -19,7 +19,7 @@ extension Tool {
 
     func restoreBackup(from path: String) throws {
         let backup = try Backup(data: Data(contentsOf: URL(fileURLWithPath: path)))
-        let current = try mouse.readEverything(for: model).profiles
+        let current = mouse.readEverything(for: model).profiles
         let plan = try backup.restorePlan(on: model, current: current, profileInUse: profile)
         try mouse.restore(plan, for: model)
         print("Restored \(plan.writes.count) report(s) and \(plan.macros.count) macro report(s)")

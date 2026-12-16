@@ -94,6 +94,42 @@ final class PollingTests: XCTestCase {
         XCTAssertNil(hertz)
     }
 
+    func testEarlierModelsAnnounceARateChangeAsTheReportCode() {
+        let r1 = model(slot: 3)
+
+        let rates = [0x08, 0x04, 0x02, 0x01].map { r1.polling(fromEvent: $0).hertz }
+
+        XCTAssertEqual(rates, [125, 250, 500, 1000])
+    }
+
+    func testLaterModelsAnnounceARateChangeAsPositions() {
+        let g3 = model(slot: 14)
+
+        let rates = [0x11, 0x12, 0x13, 0x74, 0x05].map { g3.polling(fromEvent: $0).hertz }
+
+        XCTAssertEqual(rates, [125, 250, 500, 1000, nil])
+    }
+
+    func testDualRateEventHoldsBothPositions() {
+        let x8Pro = model(slot: 13)
+
+        let polling = x8Pro.polling(fromEvent: 0x74)
+
+        XCTAssertEqual(polling.hertz, 1000)
+        XCTAssertEqual(polling.receiverHertz, 8000)
+    }
+
+    func testFastestRatesAreOnlyOfferedByCable() {
+        let x3Pro = model(slot: 8)
+        let r1 = model(slot: 3)
+
+        let offered = [x3Pro.pollingRates(isWired: true), x3Pro.pollingRates(isWired: false), r1.pollingRates(isWired: false)]
+
+        XCTAssertEqual(offered[0], [125, 250, 500, 1000, 2000, 4000, 8000])
+        XCTAssertEqual(offered[1], [125, 250, 500, 1000])
+        XCTAssertEqual(offered[2], [125, 250, 500, 1000])
+    }
+
     func testEveryWrittenReportPassesTheReadCheck() throws {
         for scheme in [PollingScheme.standard, .extended, .dual] {
             for hertz in scheme.rates {

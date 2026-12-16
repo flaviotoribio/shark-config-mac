@@ -16,6 +16,9 @@ public struct ButtonLayout: Equatable, Sendable {
     /// Some models return the slots in a different order than they accept them. For those the
     /// report is never read: the whole layout is sent each time, starting from the defaults
     public let isReadable: Bool
+    /// Models that cannot return the button report on its own but repeat it, in the order they
+    /// accept it, inside the combined report
+    public let isInCombinedReport: Bool
     /// The macro number each button plays, by slot. A button missing here cannot hold a macro
     public let macroNumbers: [Int: Int]
 
@@ -39,7 +42,13 @@ public struct ButtonLayout: Equatable, Sendable {
     /// K mode switch, U scroll up, W scroll down, "." nothing.
     /// `macroSlots` lists the buttons that own four macro numbers each, counted from 1 in that
     /// order. Without it every button's macro number is its slot
-    init(_ slots: String, controls shown: [Int], isReadable: Bool = false, macroSlots: [Int]? = nil) {
+    init(
+        _ slots: String,
+        controls shown: [Int],
+        isReadable: Bool = false,
+        isInCombinedReport: Bool = false,
+        macroSlots: [Int]? = nil
+    ) {
         precondition(slots.count == ButtonSettings.slotCount)
         let roles = Array(slots)
         defaults = roles.map { ButtonLayout.bindings[$0]! }
@@ -47,6 +56,7 @@ public struct ButtonLayout: Equatable, Sendable {
             Control(slot: slot, name: ButtonLayout.names[roles[slot - 1]] ?? "Extra Button \(slot)")
         }
         self.isReadable = isReadable
+        self.isInCombinedReport = isInCombinedReport
         let assignable = Set(controls.map(\.slot))
         let numbers = macroSlots.map { slots in slots.enumerated().map { ($1, 1 + $0 * MacroFormat.partLimit) } }
             ?? assignable.map { ($0, $0) }
@@ -79,20 +89,22 @@ public struct ButtonLayout: Equatable, Sendable {
         "-": "DPI Down Button",
     ]
 
+    // The DPI button under the mouse is listed only where the firmware lets it be reassigned
+    // swift-format-ignore
     static func layout(forSlot slot: Int) -> ButtonLayout {
         switch slot {
-        case 1: ButtonLayout("LRMD+-FBK.......WU", controls: [1, 2, 3, 7, 8, 4, 5, 6])
-        case 2, 5: ButtonLayout("LRMDK-FBK.......WU", controls: [1, 2, 3, 7, 8, 4])
+        case 1: ButtonLayout("LRMD+-FBK.......WU", controls: [1, 2, 3, 7, 8, 5, 6])
+        case 2, 5: ButtonLayout("LRMDK-FBK.......WU", controls: [1, 2, 3, 7, 8])
         case 3: ButtonLayout("LRMDK.FB........UW", controls: [1, 2, 3, 7, 8, 4], isReadable: true)
-        case 4: ButtonLayout("LRM..DFB........UW", controls: [1, 2, 3, 7, 8, 6, 4])
+        case 4: ButtonLayout("LRM..DFB........UW", controls: [1, 2, 3, 7, 8])
         case 6: ButtonLayout("LRMDBFK.........WU", controls: [1, 2, 3, 6, 5, 4])
-        case 7: ButtonLayout("LRM.FBKD........WU", controls: [1, 2, 3, 5, 6, 8, 4], macroSlots: [1, 2, 3, 5, 6, 8])
-        case 8: ButtonLayout("LRMDK-FBK.......WU", controls: [1, 2, 3, 7, 8, 4], macroSlots: [1, 2, 3, 7, 8])
-        case 9: ButtonLayout("LRMDBFK.........WU", controls: [1, 2, 3, 6, 5, 4, 8], macroSlots: [1, 2, 3, 5, 6, 8])
-        case 10: ButtonLayout("LRM..DFB........UW", controls: [1, 2, 3, 7, 8, 6, 4], macroSlots: [1, 2, 3, 7, 8])
-        case 16, 18: ButtonLayout("LRMFBD..........WU", controls: [1, 2, 3, 4, 5, 6], macroSlots: [1, 2, 3, 4, 5, 6])
-        case 17: ButtonLayout("LRMBFDK.........WU", controls: [1, 2, 3, 5, 4, 6], macroSlots: [1, 2, 3, 4, 5, 6])
-        default: ButtonLayout("LRMDBFK.........WU", controls: [1, 2, 3, 6, 5, 4], macroSlots: [1, 2, 3, 5, 6])
+        case 7: ButtonLayout("LRM.FBKD........WU", controls: [1, 2, 3, 5, 6], macroSlots: [1, 2, 3, 5, 6, 8])
+        case 8: ButtonLayout("LRMDK-FBK.......WU", controls: [1, 2, 3, 7, 8], macroSlots: [1, 2, 3, 7, 8])
+        case 9: ButtonLayout("LRMDBFK.........WU", controls: [1, 2, 3, 6, 5], macroSlots: [1, 2, 3, 5, 6, 8])
+        case 10: ButtonLayout("LRM..DFB........UW", controls: [1, 2, 3, 7, 8], macroSlots: [1, 2, 3, 7, 8])
+        case 16, 18: ButtonLayout("LRMFBD..........WU", controls: [1, 2, 3, 4, 5], isInCombinedReport: true, macroSlots: [1, 2, 3, 4, 5, 6])
+        case 17: ButtonLayout("LRMBFDK.........WU", controls: [1, 2, 3, 5, 4], isInCombinedReport: true, macroSlots: [1, 2, 3, 4, 5, 6])
+        default: ButtonLayout("LRMDBFK.........WU", controls: [1, 2, 3, 6, 5], macroSlots: [1, 2, 3, 5, 6])
         }
     }
 }

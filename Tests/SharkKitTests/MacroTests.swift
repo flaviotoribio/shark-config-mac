@@ -171,6 +171,37 @@ final class MacroTests: XCTestCase {
         XCTAssertEqual(pages.map { $0[1] }, [0x40, 0x40, 0x0c])
     }
 
+    func testShortReportGetsAnEmptyThirdPageThroughTheReceiver() throws {
+        let short = MacroFormat.format(forSlot: 7)
+        let report = try XCTUnwrap(short.reports(for: tapAThenB, number: 5)).first!
+
+        let pages = short.pages(of: report, throughReceiver: true)
+
+        XCTAssertEqual(pages.map { Array($0[..<4]) }, [[0x09, 0x40, 0x05, 0], [0x09, 0x40, 0x05, 1], [0x09, 0x0c, 0x05, 2]])
+        XCTAssertEqual(Array(pages[1][4..<52]), Array(report[63...]))
+        XCTAssertEqual(Array(pages[2][4...]), [UInt8](repeating: 0, count: 60))
+    }
+
+    func testTwoModelsStoreAtMostTenLongWaits() {
+        let capped = [1, 2].map(MacroFormat.format(forSlot:))
+        let uncapped = standard
+        let step = Macro.Step(input: a, isPress: true, delay: 2000)
+        let (ten, eleven) = (Macro(steps: Array(repeating: step, count: 10)), Macro(steps: Array(repeating: step, count: 11)))
+
+        let fits = capped.map { [$0.fits(ten), $0.fits(eleven)] }
+
+        XCTAssertEqual(fits, [[true, false], [true, false]])
+        XCTAssertTrue(uncapped.fits(eleven))
+    }
+
+    func testRoundWaitsGetTheSmallestRemainderEachModelStores() {
+        let formats = [7, 8, 13].map(MacroFormat.format(forSlot:))
+
+        let stored = formats.map { $0.storedWait(200) }
+
+        XCTAssertEqual(stored, [202, 202, 201])
+    }
+
     func testAButtonCanOnlyPlayItsOwnMacro() throws {
         let own = ButtonBinding.macro(number: 8)
         let other = ButtonBinding.macro(number: 7)
@@ -191,8 +222,8 @@ final class MacroTests: XCTestCase {
         XCTAssertEqual(numbers[0], [1: 1, 2: 2, 3: 3, 4: 4, 7: 7, 8: 8])
         XCTAssertEqual(numbers[1], [1: 1, 2: 5, 3: 9, 7: 13, 8: 17])
         XCTAssertEqual(numbers[2], [1: 1, 2: 5, 3: 9, 5: 13, 6: 17])
-        XCTAssertEqual(numbers[3], [1: 1, 2: 5, 3: 9, 4: 13, 5: 17, 6: 21])
-        XCTAssertEqual(numbers[4], [1: 1, 2: 5, 3: 9, 5: 13, 6: 17, 8: 21])
+        XCTAssertEqual(numbers[3], [1: 1, 2: 5, 3: 9, 4: 13, 5: 17])
+        XCTAssertEqual(numbers[4], [1: 1, 2: 5, 3: 9, 5: 13, 6: 17])
     }
 }
 

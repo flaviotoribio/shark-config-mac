@@ -10,6 +10,7 @@ struct ButtonsPane: View {
         if let buttons, let layout {
             Section {
                 ChecksumWarning(isOK: buttons.checksumOK)
+                AssumedWarning(keys: [.buttons])
                 ForEach(layout.controls) { control in
                     if let binding = buttons.binding(forSlot: control.slot) {
                         ButtonRow(control: control, binding: binding)
@@ -18,7 +19,7 @@ struct ButtonsPane: View {
             } header: {
                 Text("Assignments")
             } footer: {
-                if layout.isReadable {
+                if layout.isReadable || (layout.isInCombinedReport && !model.assumed.contains(.buttons)) {
                     Text("The mouse itself performs these, so they also work on computers without this app. One button always stays Left Click.")
                 } else {
                     Text("This model can't report its button assignments. The list shows the factory layout plus the changes made since the mouse was connected, and every change sends the whole list. One button always stays Left Click.")

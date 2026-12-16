@@ -24,7 +24,7 @@ The app is not signed with an Apple developer certificate, so macOS blocks it th
 - Polling rate
 - Ripple control, angle snapping, motion sync and lift-off distance
 - Sleep timers and key response time
-- Lighting mode, color, brightness and speed
+- Lighting mode, color, brightness and speed (R1, X6 and X11, the models with a lighting effect)
 - On-board profiles
 - Button assignment: mouse, DPI, media and profile functions, keyboard shortcuts, macros
 - Macros the mouse plays by itself: keys, mouse buttons, waits and (on some models) pointer moves
@@ -46,16 +46,27 @@ The app is not signed with an Apple developer certificate, so macOS blocks it th
 | X11 SE, V5 SE | 24000 | to 1000 Hz | ✓ | ✓ | ✓ | ✓ | |
 | X8 SE, G3, G3 Pro, V3, V3 Pro, V6 | 25000 | to 1000 Hz | ✓ | ✓ | ✓ | ✓ | |
 | X3, X6 | 26000 | to 1000 Hz | ✓ | ✓ | ✓ | ✓ | motion sync |
-| X3 Pro | 26000 | to 8000 Hz | ✓ | ✓ | ✓ | ✓ | motion sync, lift-off distance |
+| X3 Pro | 26000 | to 1000 Hz | ✓ | ✓ | ✓ | ✓ | motion sync, lift-off distance |
 | X1, X8 Plus | 40000 | to 1000 Hz | ✓ | ✓ | ✓ | ✓ | motion sync, lift-off distance |
 | X8 Pro | 40000 | to 1000 Hz, plus a receiver rate | ✓ | ✓ | ✓ | ✓ | motion sync, lift-off distance |
 | X3 Max | 42000 | to 1000 Hz | ✓ | ✓ | ✓ | ✓ | motion sync, lift-off distance |
 
-Only the R1 has been tested on a real mouse, by cable and through the dongle. The other models are checked against reference values in the unit tests only, so feedback on them is welcome. On models other than the R1 the mouse does not report its button assignments, so the app shows the factory layout plus the changes made since it was connected; the same goes for macros on most models.
+Only the R1 has been tested on a real mouse, by cable and through the dongle. The other models are checked against reference values in the unit tests only, so feedback on them is welcome.
 
-Older X3 and X6 units identify themselves as an R1. The app tells them apart by their firmware version report and treats them like the current X3 and X6, with lift-off distance (1 or 2 mm) as an extra sensor option. This is untested: if such a mouse does not answer when its settings are read, the app cannot use it.
+The app reads whatever the mouse returns and works without the rest:
 
-Through the dongle the mouse stops answering while it sleeps: move it and try again. Not supported: Bluetooth, firmware updates, and anything specific to the high-speed (4K/8K) receiver. The X3 Pro may answer only through the standard dongle, not by cable.
+- Settings the mouse does not return are shown as the model's factory defaults, with a warning, followed by the changes made since it was connected. Changing one of them sends its whole group (for example every DPI stage), since the app cannot know what the mouse held.
+- A change is confirmed by reading it back, or by the mouse's own reply where it cannot be read back. If neither arrives, the app says so.
+- Models other than the R1 do not report their button assignments (the V3, V3 Pro and V6 do, when they answer), nor most of their macros.
+- Each model offers the buttons its hardware lets you reassign.
+
+Older X3 and X6 units identify themselves as an R1. The app tells them apart by their firmware version report; if the mouse does not answer that, it asks which of the three it is (`--model` in `sharkctl`). They work like the current X3 and X6, and the older X3 adds lift-off distance (1 or 2 mm). This is untested.
+
+Limits:
+
+- Through the dongle the mouse stops answering while it sleeps: move it and try again.
+- The X3 Pro works through its standard dongle only, not by cable, so its rates above 1000 Hz are not available.
+- The high-speed (4K/8K) receivers of the X3 Pro, X8 Pro and X11 Pro are not supported, nor are Bluetooth and firmware updates.
 
 ## Command-line tool
 

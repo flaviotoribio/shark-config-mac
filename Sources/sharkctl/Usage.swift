@@ -1,6 +1,8 @@
 enum Usage {
     static let text = """
-        usage: sharkctl [--profile <number>] [command]
+        usage: sharkctl [--profile <number>] [--model <name>] [command]
+
+          --model is only for a mouse that cannot say which model it is; the tool asks for it
 
           read                       decoded settings and battery (the default)
           raw                        the raw reports as hex
@@ -11,7 +13,7 @@ enum Usage {
           dpi <stage> <dpi>          set one DPI stage (stage 1 to 8)
           dpi rewrite                write the DPI report back unchanged (a write test)
           power <sleep> <deep> <debounce>
-                                     sleep in half minutes (1-60), deep sleep in
+                                     sleep in steps (half minutes on most models), deep sleep in
                                      minutes (1-60), key response in 2 ms steps (2-25)
           sensor <angle snap on|off> <ripple control on|off>
           button <slot> <function>   give a button a function (see "read" for slots)

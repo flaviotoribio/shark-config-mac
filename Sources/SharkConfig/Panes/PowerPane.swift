@@ -11,11 +11,12 @@ struct PowerPane: View {
             if let lighting {
                 let power = PowerSettings(lighting)
                 Section {
+                    AssumedWarning(keys: [.lighting])
                     CommitSlider(
                         title: "Sleep After",
                         value: power.sleepSteps,
-                        range: PowerSettings.sleepStepRange,
-                        text: { duration(seconds: $0 * 30) }
+                        range: power.sleepStepRange,
+                        text: { duration(seconds: $0 * power.sleepStepSeconds) }
                     ) { value in
                         var new = power
                         new.sleepSteps = value
@@ -55,6 +56,7 @@ struct PowerPane: View {
             }
             if let sensor {
                 Section("Sensor") {
+                    AssumedWarning(keys: [.dpi])
                     Toggle(isOn: sensorBinding(sensor, \.rippleControl)) {
                         HelpLabel(title: "Ripple Control", help: "Smooths out small jitter in the sensor's readings, which is most visible at high DPI. It adds a slight delay, so many players turn it off for fast games.")
                     }

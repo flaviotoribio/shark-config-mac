@@ -22,6 +22,17 @@ struct OverviewPane: View {
             .padding(.vertical, 4)
         }
 
+        if model.isSilent {
+            Section {
+                Label {
+                    Text("This mouse did not answer any request to read its settings. Everything shown is the model's factory defaults, not what the mouse holds. Changes are still sent.")
+                } icon: {
+                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                }
+                Button("Read Again") { model.refresh(askingAgain: true) }.disabled(!model.canRefresh || model.isWriting)
+            }
+        }
+
         Section {
             if let battery = model.battery {
                 LabeledContent {
@@ -47,13 +58,14 @@ struct OverviewPane: View {
 
         Section {
             LabeledContent("Firmware", value: settings.version?.text ?? "Unknown")
+            AssumedWarning(keys: [.polling])
             if let polling = settings.polling {
                 if model.isDemo {
                     LabeledContent("Polling Rate", value: polling.hertz.map { "\($0) Hz" } ?? "Unknown")
                 } else {
                     RatePicker(
                         title: "Polling Rate",
-                        rates: polling.scheme.rates,
+                        rates: model.knownModel?.pollingRates(isWired: model.isWired) ?? polling.scheme.rates,
                         current: polling.hertz,
                         code: polling.code
                     ) { model.setPollingRate(hertz: $0) }
@@ -80,7 +92,7 @@ struct OverviewPane: View {
                     }
                 }
             }
-            if let lighting = settings.lighting {
+            if let lighting = settings.lighting, model.knownModel?.hasLighting != false, !model.assumed.contains(.lighting) {
                 LabeledContent("Lighting", value: lighting.modeName)
             }
             if let profiles = settings.profiles, !model.isDemo {
@@ -92,7 +104,9 @@ struct OverviewPane: View {
         } header: {
             Text("At a Glance")
         } footer: {
-            if settings.polling?.scheme.rates.contains(where: { $0 > 1000 }) == true
+            if !model.isWired, settings.polling?.scheme.rates.contains(where: { $0 > 1000 }) == true {
+                Text("Rates above 1000 Hz are offered when the mouse is connected by cable.")
+            } else if settings.polling?.scheme.rates.contains(where: { $0 > 1000 }) == true
                 || settings.polling?.scheme.receiverRates.isEmpty == false {
                 Text("Rates above 1000 Hz need the high-speed receiver.")
             }

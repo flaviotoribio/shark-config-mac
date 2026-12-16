@@ -21,6 +21,7 @@ public enum MouseError: LocalizedError {
     case notApplied(report: UInt8)
     case notConfirmed(report: UInt8)
     case reconnectFailed(IOReturn)
+    case stoppedAnswering
 
     private static let sleepHint = "On the 2.4G dongle the mouse stops answering while it sleeps: move it, then try again."
 
@@ -52,6 +53,8 @@ public enum MouseError: LocalizedError {
             return String(format: "The change was not sent because report 0x%02x came out malformed. This is a bug in the app.", report)
         case .notConfirmed(let report):
             return "The mouse didn't confirm the change (report \(hexString([report]))). " + Self.sleepHint
+        case .stoppedAnswering:
+            return "The mouse stopped answering. " + Self.sleepHint
         case .reconnectFailed(let code):
             return "macOS could not reconnect the mouse (\(hex(code)))."
         case .notApplied(let report):
@@ -69,6 +72,9 @@ public final class MouseConnection: @unchecked Sendable {
     private let queue: DispatchQueue
     private let verdictLock = NSLock()
     private var verdicts: [UInt8: (accepted: Bool, time: Date)] = [:]
+    /// Reports this mouse left unanswered while it answered others. They are not asked for again,
+    /// since each try takes seconds. Only touched on `queue`
+    private var unanswered: Set<ReportKey> = []
 
     /// What the mouse said about a report it was sent
     public enum Verdict: Equatable, Sendable {
@@ -100,28 +106,61 @@ public final class MouseConnection: @unchecked Sendable {
 
     /// The profile the mouse is using, or 1 for a mouse without profiles
     public func activeProfile() -> Int {
-        queue.sync { (try? read(.profiles)).flatMap(ProfileSettings.init(report:))?.current ?? 1 }
+        readReport(.profiles).flatMap(ProfileSettings.init(report:))?.current ?? 1
     }
 
-    /// Reads the version report to tell an older unit from the model whose identifiers it
-    /// carries. Returns `model` if the report cannot be read
-    public func refine(_ model: KnownModel) -> KnownModel {
-        queue.sync {
-            guard let report = try? read(.version) else { return model }
-            return model.refined(byVersionReport: report)
+    /// Tells which of the models sharing these identifiers this mouse is, from its version
+    /// report. Nil when that cannot be read and more than one model is possible
+    public func identify(_ model: KnownModel) -> KnownModel? {
+        let base = model.candidates[0]
+        guard base.candidates.count > 1 else { return base }
+        return queue.sync {
+            guard let report = try? read(.version) else { return nil }
+            let refined = base.refined(byVersionReport: report)
+            guard refined != base else { return base }
+            // Taking a mouse for another model changes how it is written to, so one reply is not enough
+            guard let again = try? read(.version), base.refined(byVersionReport: again) == refined else { return nil }
+            return refined
         }
     }
 
-    /// Blocks for about a second; call it off the main thread
-    public func readAll(for model: KnownModel, profile: Int = 1) throws -> RawReports {
-        try queue.sync {
+    /// Asks again for the reports the mouse left unanswered before
+    public func forgetUnanswered() {
+        queue.sync { unanswered = [] }
+    }
+
+    /// One settings report, or nil if the mouse does not return it
+    public func readReport(_ key: ReportKey, profile: Int = 1) -> [UInt8]? {
+        queue.sync { unanswered.contains(key) ? nil : try? read(ReadSpec.spec(for: key), profile: profile) }
+    }
+
+    /// Everything the mouse returns for one profile. A report it does not answer is left out; a
+    /// settings report missing on its own is taken from the combined report where that holds it
+    /// `remembering` is for the profile in use, the only one sure to exist
+    /// Blocks for a second or more; call it off the main thread
+    public func readAll(for model: KnownModel, profile: Int = 1, remembering: Bool = true) -> RawReports {
+        queue.sync {
             var raw = RawReports()
-            for spec in ReadSpec.all where spec.key != .profiles && spec.key != .macro
-                && (spec.key != .buttons || model.readsButtons) {
-                raw[spec.key] = try read(spec, profile: profile)
+            var missed: Set<ReportKey> = []
+            func fetch(_ spec: ReadSpec) {
+                guard !unanswered.contains(spec.key) else { return }
+                if let report = try? read(spec, profile: profile) { raw[spec.key] = report } else { missed.insert(spec.key) }
             }
-            // Not every model answers the profile report
-            raw[.profiles] = try? read(.profiles)
+            let layout = model.buttonLayout
+            var wanted: [ReadSpec] = [.version, .polling, .lighting, .dpi]
+            if layout.isReadable { wanted.append(.buttons) }
+            for (index, spec) in wanted.enumerated() {
+                fetch(spec)
+                // A mouse that ignores the first two requests is asleep or never answers reads
+                if index == 1, raw.isEmpty { return raw }
+            }
+            if wanted.contains(where: { raw[$0.key] == nil }) || layout.isInCombinedReport { fetch(.combined) }
+            for (key, report) in CombinedReport.parts(of: raw[.combined] ?? []) where raw[key] == nil {
+                if key != .buttons || layout.isReadable || layout.isInCombinedReport { raw[key] = report }
+            }
+            fetch(.profiles)
+            // Only a mouse that answered something is known to be awake
+            if remembering, !raw.isEmpty { unanswered.formUnion(missed) }
             return raw
         }
     }
@@ -160,11 +199,19 @@ public final class MouseConnection: @unchecked Sendable {
         usleep(pause)  // the mouse needs a moment to store the change
     }
 
-    /// Sends one settings report, then reads it back and checks the mouse
-    /// stored exactly what was sent. Returns the report as read back.
+    /// Sends one settings report, then reads it back and checks the mouse stored what was sent
+    /// Where the mouse does not return the report, its status reply has to accept it instead
+    /// `isSame` settles a read-back that differs in bytes but may hold the same settings
+    /// Returns the report as the mouse holds it
     /// Blocks for up to a few seconds; call it off the main thread
     @discardableResult
-    public func apply(_ report: [UInt8], as key: ReportKey, profile: Int = 1, readingBack: Bool = true) throws -> [UInt8] {
+    public func apply(
+        _ report: [UInt8],
+        as key: ReportKey,
+        profile: Int = 1,
+        readingBack: Bool = true,
+        isSame: (([UInt8], [UInt8]) -> Bool)? = nil
+    ) throws -> [UInt8] {
         let spec = ReadSpec.spec(for: key)
         guard MouseConnection.settingsReports.contains(spec.id) else { throw MouseError.writeNotAllowed(report: spec.id) }
         // A report that would fail its own check is a bug in this app, not
@@ -175,19 +222,23 @@ public final class MouseConnection: @unchecked Sendable {
         return try queue.sync {
             let start = Date()
             try write(report)
-            guard readingBack else {
-                // A report the mouse cannot return is confirmed by its status reply instead
-                switch verdict(on: spec.id, since: start) {
-                case .accepted: return report
-                case .rejected: throw MouseError.notApplied(report: spec.id)
-                case .silent: throw MouseError.notConfirmed(report: spec.id)
+            if readingBack, !unanswered.contains(key), let readBack = try? read(spec, profile: profile) {
+                let range = spec.settingsRange
+                guard readBack[range] == report[range] || isSame?(report, readBack) == true else {
+                    throw MouseError.notApplied(report: spec.id)
                 }
+                return readBack
             }
-            let readBack = try read(spec, profile: profile)
-            guard readBack[spec.settingsRange] == report[spec.settingsRange] else {
-                throw MouseError.notApplied(report: spec.id)
-            }
-            return readBack
+            try confirm(spec.id, since: start)
+            return report
+        }
+    }
+
+    private func confirm(_ report: UInt8, since start: Date) throws {
+        switch verdict(on: report, since: start) {
+        case .accepted: return
+        case .rejected: throw MouseError.notApplied(report: report)
+        case .silent: throw MouseError.notConfirmed(report: report)
         }
     }
 
@@ -240,30 +291,30 @@ public final class MouseConnection: @unchecked Sendable {
             for report in reports {
                 let start = Date()
                 for page in format.pages(of: report, throughReceiver: !isWired) { try write(page) }
-                if format.isReadable {
-                    let readBack = try read(.macro, profile: Int(report[2]))
+                if format.isReadable, !unanswered.contains(.macro),
+                   let readBack = try? read(.macro, profile: Int(report[2])) {
                     guard format.isStored(report, in: readBack) else { throw MouseError.notApplied(report: id) }
                 } else {
-                    switch verdict(on: id, since: start) {
-                    case .accepted: break
-                    case .rejected: throw MouseError.notApplied(report: id)
-                    case .silent: throw MouseError.notConfirmed(report: id)
-                    }
+                    try confirm(id, since: start)
                 }
             }
         }
     }
 
-    /// Every profile's reports and every stored macro the mouse can return
-    public func readEverything(for model: KnownModel) throws -> (profiles: [Int: RawReports], macros: [Int: [[UInt8]]]) {
-        var profiles = [1: try readAll(for: model, profile: 1)]
+    /// Every profile's reports and every stored macro the mouse returns. A mouse without the
+    /// profile report has one profile
+    public func readEverything(for model: KnownModel) -> (profiles: [Int: RawReports], macros: [Int: [[UInt8]]]) {
+        var profiles = [1: readAll(for: model, profile: 1)]
         if profiles[1]?[.profiles] != nil {
-            for profile in 2...ProfileSettings.maximumCount { profiles[profile] = try readAll(for: model, profile: profile) }
+            for profile in 2...ProfileSettings.maximumCount {
+                let reports = readAll(for: model, profile: profile, remembering: false)
+                if !reports.isEmpty { profiles[profile] = reports }
+            }
         }
         var macros: [Int: [[UInt8]]] = [:]
         if model.macroFormat.isReadable {
             for number in model.buttonLayout.macroNumbers.values.sorted() {
-                let parts = try readMacro(number: number, format: model.macroFormat)
+                guard let parts = try? readMacro(number: number, format: model.macroFormat) else { break }
                 if !parts.isEmpty { macros[number] = parts }
             }
         }
@@ -279,25 +330,36 @@ public final class MouseConnection: @unchecked Sendable {
                 write.report,
                 as: write.key,
                 profile: write.profile,
-                readingBack: write.key != .buttons || model.readsButtons
+                readingBack: write.key != .buttons || model.readsButtons,
+                isSame: model.holdSameSettings(as: write.key)
             )
         }
         for report in plan.macros { try apply(macro: [report], format: model.macroFormat) }
     }
 
     /// Puts every profile back to its defaults, lighting included, and leaves the mouse with a
-    /// single profile. Stored macros are not erased
+    /// single profile where it has profiles. Stored macros are not erased
     public func resetEverything(for model: KnownModel) throws {
-        for profile in 1...ProfileSettings.maximumCount {
-            let current = try readAll(for: model, profile: profile)
-            guard let reports = FactoryDefaults.reports(for: model, current: current, includingLighting: true) else {
-                throw MouseError.malformed(report: ReadSpec.dpi.id)
-            }
+        let hasProfiles = readReport(.profiles) != nil
+        for profile in 1...(hasProfiles ? ProfileSettings.maximumCount : 1) {
+            let current = readAll(for: model, profile: profile, remembering: profile == 1)
+            guard let reports = FactoryDefaults.reports(
+                for: model,
+                current: current,
+                isWired: isWired,
+                includingLighting: true
+            ) else { throw MouseError.malformed(report: ReadSpec.dpi.id) }
             for (key, report) in reports {
-                try apply(report, as: key, profile: profile, readingBack: key != .buttons || model.readsButtons)
+                try apply(
+                    report,
+                    as: key,
+                    profile: profile,
+                    readingBack: current[key] != nil && (key != .buttons || model.readsButtons),
+                    isSame: model.holdSameSettings(as: key)
+                )
             }
         }
-        try apply(FactoryDefaults.profiles)
+        if hasProfiles { try apply(FactoryDefaults.profiles) }
     }
 
     /// Switches profile or changes how many there are, then reads the result back
@@ -329,8 +391,11 @@ public final class MouseConnection: @unchecked Sendable {
     /// exchange is retried a few times before giving up
     private func read(_ spec: ReadSpec, profile: Int = 1) throws -> [UInt8] {
         let attempts = 4
+        // By cable no request is lost, so a mouse that ignores two in a row will not answer
+        let unacknowledgedLimit = isWired ? 2 : attempts
         let handshakePolls = 8
         var lastWasGarbled = false
+        var unacknowledged = 0
         for attempt in 1...attempts {
             try requestRead(spec, profile: profile)
             lastWasGarbled = false
@@ -341,7 +406,8 @@ public final class MouseConnection: @unchecked Sendable {
                 acknowledged = try getFeature(MouseUSB.handshakeReport, length: 8)[1] == 0x01
             }
             if !acknowledged {
-                if attempt == attempts { break }
+                unacknowledged += 1
+                if attempt == attempts || unacknowledged == unacknowledgedLimit { break }
                 usleep(150_000)
                 continue
             }
