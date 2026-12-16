@@ -42,7 +42,7 @@ public enum FactoryDefaults {
             mode: model.slot == rippleOffSlot ? 5 : 0,
             speed: 6,
             brightness: 8,
-            color: RGB(r: 0x00, g: 0xff, b: 0x00)
+            color: model.isOlderUnit && !model.hasLighting ? RGB(r: 0x00, g: 0x00, b: 0xff) : RGB(r: 0x00, g: 0xff, b: 0x00)
         )
     }
 

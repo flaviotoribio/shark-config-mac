@@ -14,7 +14,7 @@ public struct MouseSettings: Equatable, Sendable {
         polling = raw[.polling].flatMap { Polling(report: $0, scheme: model.polling) }
         lighting = raw[.lighting].flatMap { Lighting(report: $0, sleepStepSeconds: model.sleepStepSeconds) }
         dpi = raw[.dpi].flatMap { DPISettings(report: $0, encoding: model.dpiEncoding) }
-        sensor = raw[.dpi].flatMap { SensorOptions(report: $0, layout: model.sensorLayout) }
+        sensor = raw[.dpi].flatMap { SensorOptions(report: $0, layout: model.sensorLayout, offering: model.liftOffDistances) }
         buttons = raw[.buttons].flatMap(ButtonSettings.init(report:))
         profiles = raw[.profiles].flatMap(ProfileSettings.init(report:))
     }

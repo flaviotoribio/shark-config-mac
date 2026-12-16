@@ -15,7 +15,8 @@ final class Device {
 
     init() throws {
         monitor.onEvent = { [status] _, modelID, event in
-            status.modelID = modelID
+            // An event may carry a byte that names no model; the one already known stands
+            if status.modelID == nil || KnownModel.with(id: modelID) != nil { status.modelID = modelID }
             if case .battery(let level) = event { status.battery = level }
         }
         try monitor.start()
@@ -74,7 +75,7 @@ private func wait(upTo timeout: TimeInterval, until condition: () -> Bool) {
 
 extension Device {
     func printBattery() {
-        guard let battery = battery() else { return printRow("Battery", "no report received") }
+        guard let battery = battery()?.connected(byCable: mouse.isWired) else { return printRow("Battery", "no report received") }
         let state = battery.isCharging ? "charging" : battery.isFull ? "fully charged" : "on battery"
         printRow("Battery", "\(battery.percent)% (\(state))")
     }

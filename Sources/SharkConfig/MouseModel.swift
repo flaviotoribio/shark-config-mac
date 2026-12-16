@@ -166,6 +166,8 @@ final class MouseModel: ObservableObject {
 
     private func identify(_ modelID: UInt8) {
         guard mouse?.wiredModel == nil, knownModel?.id != modelID, unknownModelID != modelID else { return }
+        // An event may carry a byte that names no model; the model already known stands
+        guard knownModel == nil || KnownModel.with(id: modelID) != nil else { return }
         knownModel = KnownModel.with(id: modelID)
         baseModel = knownModel
         chosenModel = nil
@@ -425,7 +427,8 @@ final class MouseModel: ObservableObject {
             refresh()
         }
         switch event {
-        case .battery(let new):
+        case .battery(let reported):
+            let new = reported.connected(byCable: isWired)
             if new != battery { battery = new }
         case .dpiStage(let stage):
             // The DPI button was pressed. The editor follows it too, unless
@@ -438,8 +441,8 @@ final class MouseModel: ObservableObject {
         case .polling(let value):
             settings?.polling = knownModel?.polling(fromEvent: value)
             confirmPollingRate()
-        case .lightMode(let mode):
-            settings?.lighting?.mode = mode
+        case .lightMode(let value):
+            if let mode = knownModel?.lightMode(fromEvent: value) { settings?.lighting?.mode = mode }
         case .profile(let index):
             if settings?.profiles?.current != index + 1, !isWriting {
                 sent = [:]

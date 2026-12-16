@@ -47,8 +47,12 @@ public struct SensorOptions: Equatable, Sendable {
         self.liftOffDistance = liftOffDistance
     }
 
-    public init?(report d: [UInt8], layout: SensorLayout) {
+    /// `offering` are the lift-off distances the model has; a stored value outside them is not shown
+    public init?(report d: [UInt8], layout: SensorLayout, offering: [LiftOffDistance] = LiftOffDistance.allCases) {
         guard d.count >= ReadSpec.dpi.length else { return nil }
+        func liftOff(_ value: UInt8) -> LiftOffDistance? {
+            LiftOffDistance(rawValue: value).flatMap { offering.contains($0) ? $0 : nil }
+        }
         switch layout {
         case .plain:
             self.init(angleSnap: d[3] != 0, rippleControl: d[4] != 0)
@@ -59,14 +63,14 @@ public struct SensorOptions: Equatable, Sendable {
                 angleSnap: d[6] != 0,
                 rippleControl: d[4] != 0,
                 motionSync: d[7] != 0,
-                liftOffDistance: LiftOffDistance(rawValue: d[3])
+                liftOffDistance: liftOff(d[3])
             )
         case .packed:
             self.init(
                 angleSnap: d[4] >> 4 != 0,
                 rippleControl: d[3] & 0x0f != 0,
                 motionSync: d[4] & 0x0f != 0,
-                liftOffDistance: LiftOffDistance(rawValue: d[3] >> 4)
+                liftOffDistance: liftOff(d[3] >> 4)
             )
         }
     }

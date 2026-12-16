@@ -69,6 +69,62 @@ final class KnownModelTests: XCTestCase {
         XCTAssertEqual(units.map(\.liftOffDistances.count), [0, 2])
     }
 
+    func testBatteryLevelOfZeroIsNotABatteryReading() {
+        let data: [UInt8] = [0x10, 0x40, 0x01, 0x00]
+
+        let event = MouseEvent(data: data)
+
+        XCTAssertEqual(event, .unknown(code: 0x40))
+        XCTAssertEqual(MouseEvent.modelID(data: data), 0x10)
+    }
+
+    func testFullBatteryReadsOneHundredPercentWhateverTheLevel() {
+        let data: [UInt8] = [0x10, 0x40, 0x02, 0x09]
+
+        let event = MouseEvent(data: data)
+
+        XCTAssertEqual(event, .battery(Battery(percent: 100, isCharging: false, isFull: true, status: 2)))
+    }
+
+    func testMouseOnItsCableIsChargingUnlessFull() {
+        let idle = Battery(percent: 60, isCharging: false, isFull: false, status: 1)
+        let full = Battery(percent: 100, isCharging: false, isFull: true, status: 2)
+
+        let shown = [idle.connected(byCable: true), idle.connected(byCable: false), full.connected(byCable: true)]
+
+        XCTAssertEqual(shown.map(\.isCharging), [true, false, false])
+        XCTAssertEqual(shown.map(\.percent), [60, 60, 100])
+    }
+
+    func testLightButtonEventIsReadTheWayEachUnitSendsIt() {
+        let r1 = Captured.model
+        let olderX6 = KnownModel.olderUnits[0]
+
+        let modes = [r1.lightMode(fromEvent: 0x60), olderX6.lightMode(fromEvent: 0x06)]
+
+        XCTAssertEqual(modes, [6, 6])
+    }
+
+    func testLiftOffValueTheModelLacksIsNotShown() {
+        let x8Pro = model(slot: 13)
+        let stored = blankDPIReport { $0[3] = 0x21 }
+
+        let options = SensorOptions(report: stored, layout: x8Pro.sensorLayout, offering: x8Pro.liftOffDistances)
+        let rewritten = options?.writeReport(basedOn: stored, layout: x8Pro.sensorLayout)
+
+        XCTAssertNil(options?.liftOffDistance)
+        XCTAssertEqual(options?.rippleControl, true)
+        XCTAssertEqual(rewritten?[3], 0x21)
+    }
+
+    func testOlderX3LightColorDefaultsToBlue() {
+        let units = KnownModel.olderUnits
+
+        let colors = units.map { FactoryDefaults.lighting(for: $0).color }
+
+        XCTAssertEqual(colors, [RGB(r: 0x00, g: 0xff, b: 0x00), RGB(r: 0x00, g: 0x00, b: 0xff)])
+    }
+
     func testOnlyThreeModelsHaveALightingEffect() {
         let models = KnownModel.all + KnownModel.olderUnits
 
@@ -179,7 +235,7 @@ final class EventTests: XCTestCase {
 
         let events = [stageChanged, pollingChanged, lightChanged].map { MouseEvent(data: $0) }
 
-        XCTAssertEqual(events, [.dpiStage(2), .polling(code: 0x02), .lightMode(6)])
+        XCTAssertEqual(events, [.dpiStage(2), .polling(code: 0x02), .lightMode(value: 0x60)])
     }
 
     func testDecodesTheMousesVerdictOnAWrite() {

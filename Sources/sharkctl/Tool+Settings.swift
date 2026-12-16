@@ -63,7 +63,7 @@ extension Tool {
     func setSensor(angleSnap: Bool, rippleControl: Bool) throws {
         let layout = model.sensorLayout
         let original = try report(.dpi)
-        guard var options = SensorOptions(report: original, layout: layout) else {
+        guard var options = SensorOptions(report: original, layout: layout, offering: model.liftOffDistances) else {
             throw ToolError.missingReport(.dpi)
         }
         options.angleSnap = angleSnap

@@ -44,6 +44,12 @@ public struct KnownModel: Equatable, Sendable {
     }
 
     /// The percentage for a battery level as the mouse reports it
+    /// The lighting mode a light-button event announces. Older units send it as it is, later
+    /// ones in the high half of the byte
+    public func lightMode(fromEvent value: UInt8) -> Int {
+        Int(isOlderUnit ? value : value >> 4)
+    }
+
     public func batteryPercent(level: UInt8) -> Int {
         batteryInTenths ? min(Int(level), 10) * 10 : min(Int(level), 100)
     }
