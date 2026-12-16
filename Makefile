@@ -3,6 +3,7 @@
 #   make          build the app into build/Shark Config.app
 #   make run      build and open it
 #   make demo     open it with sample data, no mouse needed
+#   make simulate open it with a simulated mouse: CASE=no-reads, or pick one in the Simulate menu
 #   make test     run the unit tests
 #   make install  copy the app to /Applications
 #   make release  build the two zips for a GitHub release into build/release
@@ -16,7 +17,7 @@ BIN := .build/apple/Products/Release
 VERSION := $(shell sed -n 's/.*current = "\(.*\)"/\1/p' Sources/SharkKit/Version.swift)
 RELEASE := build/release
 
-.PHONY: app run demo test install release icon clean
+.PHONY: app run demo simulate test install release icon clean
 
 app:
 	swift build -c release $(ARCHS)
@@ -39,6 +40,9 @@ run: app
 
 demo: app
 	open -n "$(APP)" --args --demo
+
+simulate: app
+	open -n "$(APP)" --args --simulate $(CASE)
 
 test:
 	swift test

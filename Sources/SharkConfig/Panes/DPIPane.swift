@@ -59,7 +59,8 @@ struct DPIPane: View {
                 Button("Apply") { model.applyDPI() }
                     .buttonStyle(.borderedProminent)
                     .keyboardShortcut(.defaultAction)
-                    .disabled(!model.dpiHasChanges || !model.canWrite)
+                    // Defaults standing in for unread settings can be sent as they are
+                    .disabled((!model.dpiHasChanges && !model.assumed.contains(.dpi)) || !model.canWrite)
             }
         }
     }

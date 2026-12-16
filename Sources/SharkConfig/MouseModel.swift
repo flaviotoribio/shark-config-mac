@@ -37,6 +37,10 @@ final class MouseModel: ObservableObject {
     @Published private(set) var unknownModelID: UInt8?
     @Published private(set) var lastRead: Date?
     @Published private(set) var isDemo = false
+    /// The simulated mouse in use, when the app was opened to simulate one
+    @Published private(set) var simulation: Simulation?
+    @Published private(set) var simulatedMouseIsAsleep = false
+    private var simulatedMouse: SimulatedMouse?
     @Published private(set) var isWriting = false
     @Published var writeError: String?
     @Published var dpiDraft: DPIDraft?
@@ -52,6 +56,8 @@ final class MouseModel: ObservableObject {
     private var identifiedModel: KnownModel?
     /// Whether the mouse has returned anything since it was connected
     private var hasAnswered = false
+    /// Whether the last read found a mouse that had stopped answering
+    private var wentQuiet = false
     /// For each report the mouse can't return: what was last sent
     private var sent: RawReports = [:]
     /// Macros sent to a mouse that cannot report them, by button slot
@@ -85,8 +91,24 @@ final class MouseModel: ObservableObject {
         return "Attack Shark mouse"
     }
 
+    /// Replaces the simulated mouse with another one
+    func simulate(_ simulation: Simulation) {
+        monitor.detachSimulated()
+        self.simulation = simulation
+        simulatedMouseIsAsleep = false
+        let mouse = simulation.makeMouse()
+        simulatedMouse = mouse
+        monitor.attach(mouse)
+    }
+
+    func setSimulatedMouseAsleep(_ isAsleep: Bool) {
+        simulatedMouse?.isAsleep = isAsleep
+        simulatedMouseIsAsleep = isAsleep
+    }
+
     /// `demo` shows data captured from a real mouse instead of talking to a mouse
-    func start(demo: Bool) {
+    /// `simulation` talks to a simulated mouse and leaves real ones alone
+    func start(demo: Bool, simulation: Simulation? = nil) {
         if demo {
             isDemo = true
             deviceName = Sample.deviceName
@@ -101,6 +123,10 @@ final class MouseModel: ObservableObject {
         monitor.onDisconnect = { [weak self] _ in MainActor.assumeIsolated { self?.pickMouse() } }
         monitor.onEvent = { [weak self] connection, modelID, event in
             MainActor.assumeIsolated { self?.handle(event, modelID: modelID, from: connection) }
+        }
+        if let simulation {
+            simulate(simulation)
+            return
         }
         do {
             try monitor.start()
@@ -193,9 +219,13 @@ final class MouseModel: ObservableObject {
             knownModel = result.model
             // A mouse that answered before is asleep or gone, not one that never answers
             if result.raw.isEmpty, hasAnswered {
+                settings = nil
+                raw = nil
+                wentQuiet = true
                 phase = .failed(MouseError.stoppedAnswering.localizedDescription)
                 return
             }
+            wentQuiet = false
             hasAnswered = hasAnswered || !result.raw.isEmpty
             show(result.raw)
         }
@@ -219,7 +249,7 @@ final class MouseModel: ObservableObject {
         then done: (@MainActor () -> Void)? = nil,
         using change: (@Sendable (MouseConnection) throws -> [UInt8])? = nil
     ) {
-        guard let report, let mouse, canWrite, report != raw?[key] || change != nil else { return }
+        guard let report, let mouse, canWrite, report != raw?[key] || change != nil || assumed.contains(key) else { return }
         let before = raw?[key]
         let profile = activeProfile
         let readsBack = readsBack(key)
@@ -276,7 +306,7 @@ final class MouseModel: ObservableObject {
     }
 
     func applyDPI() {
-        guard dpiHasChanges, let original = raw?[.dpi], let encoding = knownModel?.dpiEncoding else { return }
+        guard dpiHasChanges || assumed.contains(.dpi), let original = raw?[.dpi], let encoding = knownModel?.dpiEncoding else { return }
         send(dpiDraft?.writeReport(basedOn: original, encoding: encoding), as: .dpi) { [weak self] in
             self?.revertDPI()
         }
@@ -389,6 +419,11 @@ final class MouseModel: ObservableObject {
     private func handle(_ event: MouseEvent, modelID: UInt8, from connection: MouseConnection) {
         guard connection === mouse else { return }
         identify(modelID)
+        // A mouse that went to sleep says it is awake again by sending events
+        if wentQuiet, phase != .reading {
+            wentQuiet = false
+            refresh()
+        }
         switch event {
         case .battery(let new):
             if new != battery { battery = new }

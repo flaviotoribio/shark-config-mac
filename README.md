@@ -77,10 +77,10 @@ Limits:
 Needs Xcode on macOS 14 or later. No other dependencies. The build is universal: it runs on Apple silicon and Intel Macs (tested on Apple silicon only).
 
 ```bash
-make [run|demo|test|install|release|icon|clean]
+make [run|demo|simulate|test|install|release|icon|clean]
 ```
 
-Plain `make` builds `build/Shark Config.app` and `build/sharkctl`. `make demo` opens the app with sample data, no mouse needed. The first time the app runs, macOS may ask for Input Monitoring permission.
+Plain `make` builds `build/Shark Config.app` and `build/sharkctl`. `make demo` opens the app with sample data, no mouse needed. `make simulate` opens it with a simulated mouse that misbehaves in a chosen way (no answers, no confirmations, unknown model and so on, picked in the Simulate menu), to see how the window copes; real mice are left alone. The first time the app runs, macOS may ask for Input Monitoring permission.
 
 To release: set the version in `Sources/SharkKit/Version.swift`, commit, then push a tag with the same number (`v0.1.0`). GitHub builds and publishes the zips. `make release` builds the same files locally into `build/release`.
 

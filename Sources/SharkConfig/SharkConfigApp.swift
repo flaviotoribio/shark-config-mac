@@ -7,6 +7,7 @@ struct SharkConfigApp: App {
     @StateObject private var acceleration = PointerAcceleration()
     private let colorPanelPlacement = ColorPanelPlacement()
     private let colorPanelOpacity = ColorPanelOpacity()
+    private static let simulation = Simulation.named(in: CommandLine.arguments)
 
     var body: some Scene {
         Window(About.appName, id: "main") {
@@ -19,7 +20,10 @@ struct SharkConfigApp: App {
                     colorPanelPlacement.start()
                     colorPanelOpacity.start()
                     model.acceleration = acceleration
-                    model.start(demo: CommandLine.arguments.contains("--demo"))
+                    model.start(
+                        demo: CommandLine.arguments.contains("--demo"),
+                        simulation: Self.simulation
+                    )
                 }
         }
         .windowResizability(.contentSize)
@@ -38,6 +42,21 @@ struct SharkConfigApp: App {
                 Button("Restore Backup…") { model.restoreBackup() }
                     .keyboardShortcut("o")
                     .disabled(!model.canWrite || model.isDemo)
+            }
+            if Self.simulation != nil {
+                CommandMenu("Simulate") {
+                    ForEach(Simulation.allCases) { simulation in
+                        Toggle(
+                            simulation.title,
+                            isOn: Binding(get: { model.simulation == simulation }, set: { _ in model.simulate(simulation) })
+                        )
+                    }
+                    Divider()
+                    Toggle(
+                        "Mouse Is Asleep",
+                        isOn: Binding(get: { model.simulatedMouseIsAsleep }, set: { model.setSimulatedMouseAsleep($0) })
+                    )
+                }
             }
             CommandMenu("Mouse") {
                 Button("Read Settings Again") { model.refresh() }

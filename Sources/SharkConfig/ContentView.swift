@@ -134,6 +134,7 @@ struct ContentView: View {
 
     private var subtitle: String {
         if model.isDemo { return "Demo data" }
+        if let simulation = model.simulation { return "Simulated: \(simulation.title)" }
         guard let read = model.lastRead else { return "" }
         return "Read at \(read.formatted(date: .omitted, time: .shortened))"
     }
@@ -170,10 +171,14 @@ struct ContentView: View {
                 } description: {
                     Text("These models identify themselves the same way, and this mouse did not answer the read that tells them apart. Choosing the wrong one stores wrong DPI values.")
                 } actions: {
-                    ForEach(model.modelChoices, id: \.displayName) { choice in
-                        Button(choice.displayName) { model.choose(choice) }
+                    VStack(spacing: 8) {
+                        ForEach(model.modelChoices, id: \.displayName) { choice in
+                            Button { model.choose(choice) } label: { Text(choice.displayName).frame(width: 220) }
+                        }
+                        Button("Try Again") { model.refresh(askingAgain: true) }
+                            .buttonStyle(.link)
+                            .disabled(!model.canRefresh)
                     }
-                    Button("Try Again") { model.refresh(askingAgain: true) }.disabled(!model.canRefresh)
                 }
             case .reading:
                 ProgressView("Reading settings…")

@@ -58,7 +58,7 @@ struct OverviewPane: View {
 
         Section {
             LabeledContent("Firmware", value: settings.version?.text ?? "Unknown")
-            AssumedWarning(keys: [.polling])
+            if !model.isSilent { AssumedWarning(keys: [.polling]) }
             if let polling = settings.polling {
                 if model.isDemo {
                     LabeledContent("Polling Rate", value: polling.hertz.map { "\($0) Hz" } ?? "Unknown")
@@ -81,7 +81,7 @@ struct OverviewPane: View {
                     }
                 }
             }
-            if let dpi = settings.dpi {
+            if let dpi = settings.dpi, !model.assumed.contains(.dpi) {
                 LabeledContent("Current DPI") {
                     HStack(spacing: 8) {
                         if dpi.stages.indices.contains(dpi.activeStage) {

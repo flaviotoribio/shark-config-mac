@@ -58,14 +58,57 @@ public enum MouseError: LocalizedError {
         case .reconnectFailed(let code):
             return "macOS could not reconnect the mouse (\(hex(code)))."
         case .notApplied(let report):
-            return String(format: "The mouse did not keep the change: it reports different settings from the ones sent (report 0x%02x).", report)
+            return String(format: "The mouse did not keep the change: it refused it, or reports different settings from the ones sent (report 0x%02x).", report)
         }
+    }
+}
+
+/// What carries reports to one mouse and back: its USB interface, or a simulated mouse
+protocol MouseLink: AnyObject {
+    var productID: Int { get }
+    var name: String { get }
+    var details: DeviceDetails { get }
+    /// Scales every wait in an exchange; 1 for a real mouse
+    var timeScale: Double { get }
+    func setFeature(_ report: [UInt8]) -> IOReturn
+    func getFeature(_ id: UInt8, length: Int) -> (result: IOReturn, report: [UInt8])
+    func reconnect() -> IOReturn
+}
+
+final class USBLink: MouseLink {
+    let device: IOHIDDevice
+    let productID: Int
+    let name: String
+    let timeScale = 1.0
+
+    init(device: IOHIDDevice) {
+        self.device = device
+        productID = (IOHIDDeviceGetProperty(device, kIOHIDProductIDKey as CFString) as? Int) ?? 0
+        name = (IOHIDDeviceGetProperty(device, kIOHIDProductKey as CFString) as? String) ?? "Attack Shark mouse"
+    }
+
+    var details: DeviceDetails { DeviceDetails(device: device) }
+
+    func setFeature(_ report: [UInt8]) -> IOReturn {
+        IOHIDDeviceSetReport(device, kIOHIDReportTypeFeature, CFIndex(report[0]), report, report.count)
+    }
+
+    func getFeature(_ id: UInt8, length: Int) -> (result: IOReturn, report: [UInt8]) {
+        var buffer = [UInt8](repeating: 0, count: length)
+        buffer[0] = id
+        var count = length
+        let result = IOHIDDeviceGetReport(device, kIOHIDReportTypeFeature, CFIndex(id), &buffer, &count)
+        return (result, Array(buffer.prefix(count)))
+    }
+
+    func reconnect() -> IOReturn {
+        USBReconnect.reconnect(vendorID: MouseUSB.vendorID, productID: productID)
     }
 }
 
 /// The configuration interface of one mouse, or of the dongle
 public final class MouseConnection: @unchecked Sendable {
-    public let device: IOHIDDevice
+    let link: MouseLink
     public let productID: Int
     public let name: String
     /// All traffic to one mouse goes through this queue, one request at a time
@@ -75,6 +118,11 @@ public final class MouseConnection: @unchecked Sendable {
     /// Reports this mouse left unanswered while it answered others. They are not asked for again,
     /// since each try takes seconds. Only touched on `queue`
     private var unanswered: Set<ReportKey> = []
+    /// Reports the mouse has returned. One of these going unanswered means the mouse stopped
+    /// answering, and the reads right after it are skipped instead of each timing out
+    private var answered: Set<ReportKey> = []
+    private var wentQuietAt: Date?
+    private var isQuiet: Bool { wentQuietAt.map { Date().timeIntervalSince($0) < 1 } ?? false }
 
     /// What the mouse said about a report it was sent
     public enum Verdict: Equatable, Sendable {
@@ -83,21 +131,26 @@ public final class MouseConnection: @unchecked Sendable {
         case silent
     }
 
-    init(device: IOHIDDevice) {
-        self.device = device
-        productID = (IOHIDDeviceGetProperty(device, kIOHIDProductIDKey as CFString) as? Int) ?? 0
-        name = (IOHIDDeviceGetProperty(device, kIOHIDProductKey as CFString) as? String) ?? "Attack Shark mouse"
+    init(link: MouseLink) {
+        self.link = link
+        productID = link.productID
+        name = link.name
         queue = DispatchQueue(label: "mouse.hid.\(productID)")
     }
 
     public var isWired: Bool { productID != MouseUSB.dongleProductID }
 
-    public var details: DeviceDetails { DeviceDetails(device: device) }
+    public var details: DeviceDetails { link.details }
+
+    private func pause(_ microseconds: Int) {
+        let scaled = Double(microseconds) * link.timeScale
+        if scaled >= 1 { usleep(useconds_t(scaled)) }
+    }
 
     /// Has macOS detach and attach the device again, like replugging its cable. Behind the
     /// dongle it is the dongle that is reconnected. No setting changes
     public func reconnect() throws {
-        let result = USBReconnect.reconnect(vendorID: MouseUSB.vendorID, productID: productID)
+        let result = link.reconnect()
         guard result == kIOReturnSuccess else { throw MouseError.reconnectFailed(result) }
     }
     /// Known from the product ID when wired. Behind the dongle the model is
@@ -115,11 +168,11 @@ public final class MouseConnection: @unchecked Sendable {
         let base = model.candidates[0]
         guard base.candidates.count > 1 else { return base }
         return queue.sync {
-            guard let report = try? read(.version) else { return nil }
+            guard let report = attempt(.version) else { return nil }
             let refined = base.refined(byVersionReport: report)
             guard refined != base else { return base }
             // Taking a mouse for another model changes how it is written to, so one reply is not enough
-            guard let again = try? read(.version), base.refined(byVersionReport: again) == refined else { return nil }
+            guard let again = attempt(.version), base.refined(byVersionReport: again) == refined else { return nil }
             return refined
         }
     }
@@ -131,7 +184,25 @@ public final class MouseConnection: @unchecked Sendable {
 
     /// One settings report, or nil if the mouse does not return it
     public func readReport(_ key: ReportKey, profile: Int = 1) -> [UInt8]? {
-        queue.sync { unanswered.contains(key) ? nil : try? read(ReadSpec.spec(for: key), profile: profile) }
+        queue.sync { unanswered.contains(key) ? nil : attempt(ReadSpec.spec(for: key), profile: profile) }
+    }
+
+    /// Whether the mouse stopped answering just now. The next round of reads tries again
+    private func endQuiet() -> Bool {
+        defer { wentQuietAt = nil }
+        return isQuiet
+    }
+
+    /// A read whose failure is an answer, not an error. `tracking` is off for profiles that may not exist
+    private func attempt(_ spec: ReadSpec, profile: Int = 1, tracking: Bool = true) -> [UInt8]? {
+        guard !isQuiet else { return nil }
+        if let report = try? read(spec, profile: profile) {
+            if tracking { answered.insert(spec.key) }
+            wentQuietAt = nil
+            return report
+        }
+        if tracking, answered.contains(spec.key) { wentQuietAt = Date() }
+        return nil
     }
 
     /// Everything the mouse returns for one profile. A report it does not answer is left out; a
@@ -144,7 +215,11 @@ public final class MouseConnection: @unchecked Sendable {
             var missed: Set<ReportKey> = []
             func fetch(_ spec: ReadSpec) {
                 guard !unanswered.contains(spec.key) else { return }
-                if let report = try? read(spec, profile: profile) { raw[spec.key] = report } else { missed.insert(spec.key) }
+                if let report = attempt(spec, profile: profile, tracking: remembering) {
+                    raw[spec.key] = report
+                } else {
+                    missed.insert(spec.key)
+                }
             }
             let layout = model.buttonLayout
             var wanted: [ReadSpec] = [.version, .polling, .lighting, .dpi]
@@ -152,13 +227,19 @@ public final class MouseConnection: @unchecked Sendable {
             for (index, spec) in wanted.enumerated() {
                 fetch(spec)
                 // A mouse that ignores the first two requests is asleep or never answers reads
-                if index == 1, raw.isEmpty { return raw }
+                if index == 1, raw.isEmpty {
+                    wentQuietAt = nil
+                    return raw
+                }
+                if endQuiet() { return [:] }
             }
             if wanted.contains(where: { raw[$0.key] == nil }) || layout.isInCombinedReport { fetch(.combined) }
             for (key, report) in CombinedReport.parts(of: raw[.combined] ?? []) where raw[key] == nil {
                 if key != .buttons || layout.isReadable || layout.isInCombinedReport { raw[key] = report }
             }
             fetch(.profiles)
+            // What a mouse returned before it stopped answering is not a whole picture
+            if endQuiet() { return [:] }
             // Only a mouse that answered something is known to be awake
             if remembering, !raw.isEmpty { unanswered.formUnion(missed) }
             return raw
@@ -174,7 +255,7 @@ public final class MouseConnection: @unchecked Sendable {
             report.first == MouseUSB.handshakeReport || MouseConnection.settingsReports.contains(report[0]),
             "Report not on the write allowlist"
         )
-        return IOHIDDeviceSetReport(device, kIOHIDReportTypeFeature, CFIndex(report[0]), report, report.count)
+        return link.setFeature(report)
     }
 
     private func requestRead(_ spec: ReadSpec, profile: Int) throws {
@@ -185,7 +266,7 @@ public final class MouseConnection: @unchecked Sendable {
     /// Retries up to 5 times, 200 ms apart
     private func write(_ report: [UInt8]) throws {
         let attempts = 5
-        let pause: useconds_t = 200_000
+        let wait = 200_000
         guard let id = report.first, MouseConnection.settingsReports.contains(id) else {
             throw MouseError.writeNotAllowed(report: report.first ?? 0)
         }
@@ -193,10 +274,10 @@ public final class MouseConnection: @unchecked Sendable {
         for _ in 0..<attempts {
             result = send(report)
             if result == kIOReturnSuccess { break }
-            usleep(pause)
+            pause(wait)
         }
         guard result == kIOReturnSuccess else { throw MouseError.writeFailed(report: id, code: result) }
-        usleep(pause)  // the mouse needs a moment to store the change
+        pause(wait)  // the mouse needs a moment to store the change
     }
 
     /// Sends one settings report, then reads it back and checks the mouse stored what was sent
@@ -250,7 +331,7 @@ public final class MouseConnection: @unchecked Sendable {
     /// Waits for the status report the mouse sends after storing a settings report. Status
     /// reports arrive on the main run loop, which is kept turning when this is the main thread
     public func verdict(on report: UInt8, since start: Date, timeout: TimeInterval = 1.5) -> Verdict {
-        let deadline = Date().addingTimeInterval(timeout)
+        let deadline = Date().addingTimeInterval(timeout * link.timeScale)
         repeat {
             if let verdict = verdictLock.withLock({ verdicts[report] }), verdict.time >= start {
                 return verdict.accepted ? .accepted : .rejected
@@ -258,7 +339,7 @@ public final class MouseConnection: @unchecked Sendable {
             if Thread.isMainThread {
                 CFRunLoopRunInMode(.defaultMode, 0.05, true)
             } else {
-                usleep(20_000)
+                pause(20_000)
             }
         } while Date() < deadline
         return .silent
@@ -377,13 +458,10 @@ public final class MouseConnection: @unchecked Sendable {
     }
 
     private func getFeature(_ id: UInt8, length: Int) throws -> [UInt8] {
-        var buffer = [UInt8](repeating: 0, count: length)
-        buffer[0] = id
-        var count = length
-        let result = IOHIDDeviceGetReport(device, kIOHIDReportTypeFeature, CFIndex(id), &buffer, &count)
+        let (result, report) = link.getFeature(id, length: length)
         guard result == kIOReturnSuccess else { throw MouseError.readFailed(report: id, code: result) }
-        guard count == length else { throw MouseError.shortRead(report: id, got: count, expected: length) }
-        return buffer
+        guard report.count == length else { throw MouseError.shortRead(report: id, got: report.count, expected: length) }
+        return report
     }
 
     /// Reads one report. Through the 2.4G dongle the request travels over
@@ -402,23 +480,23 @@ public final class MouseConnection: @unchecked Sendable {
 
             var acknowledged = false
             for _ in 0..<handshakePolls where !acknowledged {
-                usleep(100_000)
+                pause(100_000)
                 acknowledged = try getFeature(MouseUSB.handshakeReport, length: 8)[1] == 0x01
             }
             if !acknowledged {
                 unacknowledged += 1
                 if attempt == attempts || unacknowledged == unacknowledgedLimit { break }
-                usleep(150_000)
+                pause(150_000)
                 continue
             }
 
-            usleep(50_000)
+            pause(50_000)
             var report = try getFeature(spec.id, length: spec.length)
             // The firmware sometimes leaves a stale value in the ID position
             report[0] = spec.id
             if spec.isPlausible(report), spec.isAnswer(report, forProfile: profile) { return report }
             lastWasGarbled = true
-            usleep(150_000)
+            pause(150_000)
         }
         if lastWasGarbled { throw MouseError.garbled(report: spec.id) }
         throw MouseError.notAcknowledged(report: spec.id)
@@ -435,12 +513,35 @@ public final class MouseMonitor {
 
     private let manager = IOHIDManagerCreate(kCFAllocatorDefault, IOOptionBits(kIOHIDOptionsTypeNone))
     private var connections: [IOHIDDevice: MouseConnection] = [:]
+    private var simulated: [MouseConnection] = []
 
     public init() {}
 
     /// Mice currently plugged in, wired ones first
     public var connected: [MouseConnection] {
-        connections.values.sorted { $0.isWired && !$1.isWired }
+        (simulated + connections.values).sorted { $0.isWired && !$1.isWired }
+    }
+
+    /// Plugs in a simulated mouse, which then behaves like one found by `start`
+    public func attach(_ mouse: SimulatedMouse) {
+        let connection = MouseConnection(link: mouse)
+        mouse.onInput = { [weak self, weak connection] data in
+            guard let self, let connection else { return }
+            self.deliver(data, from: connection)
+        }
+        simulated.append(connection)
+        onConnect?(connection)
+        mouse.powerOn()
+    }
+
+    /// Unplugs every simulated mouse
+    public func detachSimulated() {
+        let gone = simulated
+        simulated = []
+        for connection in gone {
+            (connection.link as? SimulatedMouse)?.powerOff()
+            onDisconnect?(connection)
+        }
     }
 
     /// Starts watching. Throws if macOS refuses access to HID devices
@@ -486,7 +587,7 @@ public final class MouseMonitor {
 
     private func added(_ device: IOHIDDevice) {
         guard connections[device] == nil else { return }
-        let connection = MouseConnection(device: device)
+        let connection = MouseConnection(link: USBLink(device: device))
         connections[device] = connection
         onConnect?(connection)
     }
@@ -497,10 +598,12 @@ public final class MouseMonitor {
     }
 
     private func received(_ data: [UInt8], from device: IOHIDDevice) {
-        guard let connection = connections[device],
-              let model = MouseEvent.modelID(data: data),
-              let event = MouseEvent(data: data)
-        else { return }
+        guard let connection = connections[device] else { return }
+        deliver(data, from: connection)
+    }
+
+    private func deliver(_ data: [UInt8], from connection: MouseConnection) {
+        guard let model = MouseEvent.modelID(data: data), let event = MouseEvent(data: data) else { return }
         connection.record(event)
         onEvent?(connection, model, event)
     }
