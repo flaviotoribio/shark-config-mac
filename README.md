@@ -34,6 +34,7 @@ The app is not signed with an Apple developer certificate, so macOS blocks it th
 - Game Mode (⌘G): turns macOS pointer acceleration off for every mouse
 - Device info for diagnostics: model, firmware, USB IDs and registry path of the mouse and dongle, copyable as text
 - Raw data: the settings reports exactly as the mouse sent them
+- Debug log (Help → Debug Logging, then Save Debug Log As…): the device details and every report exchanged with the mouse, for reporting how a model behaves
 - Works by USB cable and through the 2.4G dongle
 
 ## Supported mice

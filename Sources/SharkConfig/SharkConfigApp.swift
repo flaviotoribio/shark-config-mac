@@ -34,6 +34,10 @@ struct SharkConfigApp: App {
             }
             CommandGroup(replacing: .help) {
                 Button("Report an Issue…") { NSWorkspace.shared.open(About.issues) }
+                Divider()
+                Toggle("Debug Logging", isOn: Binding(get: { model.isLogging }, set: { model.setLogging($0) }))
+                Button("Save Debug Log As…") { model.saveLog() }
+                    .disabled(!model.hasLog)
             }
             CommandGroup(replacing: .saveItem) {
                 Button("Save Backup…") { model.saveBackup() }

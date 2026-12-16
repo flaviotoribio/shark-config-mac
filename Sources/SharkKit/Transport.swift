@@ -141,6 +141,8 @@ public final class MouseConnection: @unchecked Sendable {
     public var isWired: Bool { productID != MouseUSB.dongleProductID }
 
     public var details: DeviceDetails { link.details }
+    /// Names this device in the debug log
+    var tag: String { String(format: "%04x", productID) }
 
     private func pause(_ microseconds: Int) {
         let scaled = Double(microseconds) * link.timeScale
@@ -202,6 +204,7 @@ public final class MouseConnection: @unchecked Sendable {
             return report
         }
         if tracking, answered.contains(spec.key) { wentQuietAt = Date() }
+        DebugLog.shared.note("[\(tag)] no usable answer for \(spec.key.rawValue) (report \(hexString([spec.id])), profile \(profile))")
         return nil
     }
 
@@ -255,7 +258,9 @@ public final class MouseConnection: @unchecked Sendable {
             report.first == MouseUSB.handshakeReport || MouseConnection.settingsReports.contains(report[0]),
             "Report not on the write allowlist"
         )
-        return link.setFeature(report)
+        let result = link.setFeature(report)
+        DebugLog.shared.traffic("SET", device: tag, report, result: result)
+        return result
     }
 
     private func requestRead(_ spec: ReadSpec, profile: Int) throws {
@@ -316,11 +321,24 @@ public final class MouseConnection: @unchecked Sendable {
     }
 
     private func confirm(_ report: UInt8, since start: Date) throws {
-        switch verdict(on: report, since: start) {
+        let verdict = verdict(on: report, since: start)
+        DebugLog.shared.note("[\(tag)] status reply for report \(hexString([report])): \(verdict)")
+        switch verdict {
         case .accepted: return
         case .rejected: throw MouseError.notApplied(report: report)
         case .silent: throw MouseError.notConfirmed(report: report)
         }
+    }
+
+    private var lastBatteryInput: [UInt8] = []
+
+    /// Battery reports repeat every 2 seconds, so only a changed one is logged
+    func logInput(_ data: [UInt8]) {
+        guard DebugLog.shared.isEnabled else { return }
+        let isBattery = data.count >= 2 && (data[1] == 0x40 || data[1] == 0x41)
+        if isBattery, data == lastBatteryInput { return }
+        if isBattery { lastBatteryInput = data }
+        DebugLog.shared.traffic("EVT", device: tag, data)
     }
 
     func record(_ event: MouseEvent) {
@@ -459,6 +477,7 @@ public final class MouseConnection: @unchecked Sendable {
 
     private func getFeature(_ id: UInt8, length: Int) throws -> [UInt8] {
         let (result, report) = link.getFeature(id, length: length)
+        DebugLog.shared.traffic("GET", device: tag, result == kIOReturnSuccess ? report : [id], result: result)
         guard result == kIOReturnSuccess else { throw MouseError.readFailed(report: id, code: result) }
         guard report.count == length else { throw MouseError.shortRead(report: id, got: report.count, expected: length) }
         return report
@@ -530,6 +549,7 @@ public final class MouseMonitor {
             self.deliver(data, from: connection)
         }
         simulated.append(connection)
+        DebugLog.shared.note("[\(connection.tag)] connected (simulated)")
         onConnect?(connection)
         mouse.powerOn()
     }
@@ -573,7 +593,14 @@ public final class MouseMonitor {
             context
         )
         IOHIDManagerRegisterInputReportCallback(manager, { context, _, sender, _, reportID, report, length in
-            guard let sender, reportID == UInt32(MouseUSB.eventReport) else { return }
+            guard let sender else { return }
+            guard reportID == UInt32(MouseUSB.eventReport) else {
+                // Not a report this app understands; kept for the debug log only
+                if DebugLog.shared.isEnabled {
+                    DebugLog.shared.traffic("EVT (other report)", device: "----", Array(UnsafeBufferPointer(start: report, count: length)))
+                }
+                return
+            }
             let device = Unmanaged<IOHIDDevice>.fromOpaque(sender).takeUnretainedValue()
             // The buffer starts with the report ID; the event decoder wants the data after it
             let data = Array(UnsafeBufferPointer(start: report, count: length).dropFirst())
@@ -589,11 +616,13 @@ public final class MouseMonitor {
         guard connections[device] == nil else { return }
         let connection = MouseConnection(link: USBLink(device: device))
         connections[device] = connection
+        DebugLog.shared.note("[\(connection.tag)] connected: \(connection.name)")
         onConnect?(connection)
     }
 
     private func removed(_ device: IOHIDDevice) {
         guard let connection = connections.removeValue(forKey: device) else { return }
+        DebugLog.shared.note("[\(connection.tag)] disconnected")
         onDisconnect?(connection)
     }
 
@@ -603,6 +632,7 @@ public final class MouseMonitor {
     }
 
     private func deliver(_ data: [UInt8], from connection: MouseConnection) {
+        connection.logInput(data)
         guard let model = MouseEvent.modelID(data: data), let event = MouseEvent(data: data) else { return }
         connection.record(event)
         onEvent?(connection, model, event)

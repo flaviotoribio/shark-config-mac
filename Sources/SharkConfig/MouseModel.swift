@@ -17,7 +17,9 @@ final class MouseModel: ObservableObject {
         case failed(String)
     }
 
-    @Published private(set) var phase: Phase = .searching
+    @Published private(set) var phase: Phase = .searching {
+        didSet { if phase != oldValue { DebugLog.shared.note("app: \(phase)") } }
+    }
     @Published private(set) var settings: MouseSettings?
     @Published private(set) var raw: RawReports?
     /// The settings reports the mouse did not return. The window shows the model's defaults for
@@ -42,7 +44,12 @@ final class MouseModel: ObservableObject {
     @Published private(set) var simulatedMouseIsAsleep = false
     private var simulatedMouse: SimulatedMouse?
     @Published private(set) var isWriting = false
-    @Published var writeError: String?
+    @Published var writeError: String? {
+        didSet { if let writeError { DebugLog.shared.note("app: error shown: \(writeError)") } }
+    }
+    @Published private(set) var isLogging = false
+    /// Whether a debug log exists to save, also after logging was switched off
+    @Published private(set) var hasLog = false
     @Published var dpiDraft: DPIDraft?
 
     private let monitor = MouseMonitor()
@@ -410,6 +417,9 @@ final class MouseModel: ObservableObject {
         for key in assumed { completed[key] = sent[key] ?? completed[key] }
         sent = sent.filter { assumed.contains($0.key) }
         unconfirmed.formIntersection(assumed)
+        DebugLog.shared.note(
+            "app: read as \(model.displayName): returned \(raw.keys.map(\.rawValue).sorted()), defaults for \(assumed.map(\.rawValue).sorted())"
+        )
         self.assumed = assumed
         self.raw = completed
         settings = MouseSettings(raw: completed, model: model)
@@ -462,6 +472,55 @@ final class MouseModel: ObservableObject {
             let report = await Task.detached { mouse.readReport(.polling, profile: profile) }.value
             guard let report, mouse === self.mouse, !isWriting, phase == .ready else { return }
             show(report, for: .polling)
+        }
+    }
+
+    // MARK: Debug log
+
+    /// Starts or stops recording everything exchanged with the mouse. Starting also reads the
+    /// mouse again, so the log holds a whole read
+    func setLogging(_ isOn: Bool) {
+        DebugLog.shared.isEnabled = isOn
+        isLogging = isOn
+        guard isOn else { return }
+        hasLog = true
+        DebugLog.shared.note(logHeader)
+        if canRefresh { refresh(askingAgain: true) }
+    }
+
+    private var logHeader: String {
+        var lines = ["\(About.appName) \(ReleaseVersion.current), macOS \(ProcessInfo.processInfo.operatingSystemVersionString)"]
+        if let simulation { lines.append("Simulated mouse: \(simulation.title)") }
+        lines.append("Model: \(modelName)" + ((knownModel?.id ?? unknownModelID).map { String(format: ", id 0x%02x", $0) } ?? ""))
+        lines.append("Connection: \(mouse == nil ? "none" : isWired ? "USB cable" : "2.4G dongle"), state: \(phase)")
+        lines.append("Firmware: \(settings?.version?.text ?? "unknown")")
+        if let battery { lines.append(String(format: "Battery: %d%%, status 0x%02x", battery.percent, battery.status)) }
+        if !assumed.isEmpty { lines.append("Not returned by the mouse: \(assumed.map(\.rawValue).sorted().joined(separator: ", "))") }
+        for spec in ReadSpec.all {
+            if let report = raw?[spec.key], !assumed.contains(spec.key) { lines.append("\(spec.key.rawValue): \(hexString(report))") }
+        }
+        let interfaces = simulation == nil ? DeviceDetails.interfaces() : [deviceDetails].compactMap { $0 }
+        lines.append("HID interfaces from this vendor: \(interfaces.count)")
+        for details in interfaces {
+            lines.append("")
+            lines += details.rows.map { "  \($0.label): \($0.value)" }
+            if let descriptor = details.reportDescriptor { lines.append("  Report Descriptor: \(hexString(descriptor))") }
+        }
+        lines.append("")
+        lines.append("Lines below: SET = sent to the device, GET = read from it, EVT = announced by it")
+        return lines.joined(separator: "\n")
+    }
+
+    func saveLog() {
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.plainText]
+        panel.nameFieldStringValue = "Shark Config Debug Log \(Date().formatted(.iso8601.year().month().day())).txt"
+        panel.message = "Holds the device details and every report exchanged with the mouse since logging was switched on."
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            try Data(DebugLog.shared.text.utf8).write(to: url)
+        } catch {
+            writeError = error.localizedDescription
         }
     }
 

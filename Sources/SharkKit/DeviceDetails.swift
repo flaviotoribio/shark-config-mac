@@ -20,6 +20,8 @@ public struct DeviceDetails: Equatable, Sendable {
     public var maxFeatureReportSize: Int?
     public var registryEntryID: UInt64?
     public var registryPath: String?
+    /// The HID report descriptor of this interface, for the debug log
+    public var reportDescriptor: [UInt8]?
 
     public var isDongle: Bool { productID == MouseUSB.dongleProductID }
 
@@ -38,8 +40,10 @@ public struct DeviceDetails: Equatable, Sendable {
         maxOutputReportSize: Int? = nil,
         maxFeatureReportSize: Int? = nil,
         registryEntryID: UInt64? = nil,
-        registryPath: String? = nil
+        registryPath: String? = nil,
+        reportDescriptor: [UInt8]? = nil
     ) {
+        self.reportDescriptor = reportDescriptor
         self.productName = productName
         self.manufacturer = manufacturer
         self.serialNumber = serialNumber
@@ -67,6 +71,7 @@ public struct DeviceDetails: Equatable, Sendable {
         productName = text(kIOHIDProductKey)
         manufacturer = text(kIOHIDManufacturerKey)
         serialNumber = text(kIOHIDSerialNumberKey)
+        reportDescriptor = (IOHIDDeviceGetProperty(device, kIOHIDReportDescriptorKey as CFString) as? Data).map(Array.init)
         vendorID = number(kIOHIDVendorIDKey) ?? 0
         productID = number(kIOHIDProductIDKey) ?? 0
         deviceRelease = number(kIOHIDVersionNumberKey)
@@ -84,6 +89,17 @@ public struct DeviceDetails: Equatable, Sendable {
         if IORegistryEntryGetRegistryEntryID(service, &entryID) == KERN_SUCCESS { registryEntryID = entryID }
         var path = [CChar](repeating: 0, count: 512)
         if IORegistryEntryGetPath(service, kIOServicePlane, &path) == KERN_SUCCESS { registryPath = String(cString: path) }
+    }
+
+    /// Every HID interface of every device from this vendor that is plugged in, including the
+    /// ones this app does not use. Nothing is opened or sent
+    public static func interfaces(vendorID: Int = MouseUSB.vendorID) -> [DeviceDetails] {
+        let manager = IOHIDManagerCreate(kCFAllocatorDefault, IOOptionBits(kIOHIDOptionsTypeNone))
+        IOHIDManagerSetDeviceMatching(manager, [kIOHIDVendorIDKey: vendorID] as CFDictionary)
+        let devices = (IOHIDManagerCopyDevices(manager) as? Set<IOHIDDevice>) ?? []
+        return devices.map(DeviceDetails.init(device:)).sorted {
+            ($0.productID, $0.usagePage ?? 0, $0.usage ?? 0) < ($1.productID, $1.usagePage ?? 0, $1.usage ?? 0)
+        }
     }
 
     /// Label and value for every detail macOS reported, in display order
