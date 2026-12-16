@@ -144,6 +144,44 @@ final class SimulatedMouseTests: XCTestCase {
         guard case .notConfirmed = errors[1] as? MouseError else { return XCTFail("\(String(describing: errors[1]))") }
     }
 
+    func testOlderUnitIsNamedItsOneProfileBeforeEachChange() throws {
+        let olderX3 = KnownModel.olderUnits[1]
+        let simulated = mouse(answers: [.polling, .dpi]) { $0.needsPreamble = true }
+        let connection = simulated.connect()
+        let report = try XCTUnwrap(FactoryDefaults.report(.dpi, for: olderX3))
+        let unprepared = thrownError { try connection.apply(report, as: .dpi) }
+        DebugLog.shared.isEnabled = true
+        defer { DebugLog.shared.isEnabled = false }
+
+        connection.prepare(for: olderX3)
+        let stored = try connection.apply(report, as: .dpi)
+
+        XCTAssertNotNil(unprepared)
+        XCTAssertEqual(stored, simulated.report(.dpi))
+        XCTAssertTrue(DebugLog.shared.text.contains("SET 0c 0a 01 fe 01 fe 00 00 00 00"))
+    }
+
+    func testOnlyOlderUnitsAreSentThePreamble() {
+        let models = KnownModel.all + KnownModel.olderUnits
+
+        let needing = models.filter { $0.writePreamble != nil }
+
+        XCTAssertEqual(needing, KnownModel.olderUnits)
+    }
+
+    func testModelWithProfilesKeepsThemAcrossAChange() throws {
+        let simulated = mouse()
+        let connection = simulated.connect()
+        connection.prepare(for: simulated.model)
+        var report = try XCTUnwrap(simulated.report(.polling))
+        report = try XCTUnwrap(Polling(report: report, scheme: .standard)?.writeReport(hertz: 500))
+
+        _ = try connection.apply(report, as: .polling)
+
+        let profiles = connection.readReport(.profiles).flatMap(ProfileSettings.init(report:))
+        XCTAssertEqual(profiles?.count, 5)
+    }
+
     func testSleepingMouseAnswersNothing() {
         let simulated = mouse()
         let connection = simulated.connect()

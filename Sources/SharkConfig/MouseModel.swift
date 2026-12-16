@@ -215,6 +215,7 @@ final class MouseModel: ObservableObject {
                 if askingAgain { mouse.forgetUnanswered() }
                 let identified = mouse.identify(base)
                 guard let model = identified ?? known ?? chosen else { return nil }
+                mouse.prepare(for: model)
                 return (model, identified != nil, mouse.readAll(for: model, profile: mouse.activeProfile()))
             }.value
             guard number == readNumber else { return }

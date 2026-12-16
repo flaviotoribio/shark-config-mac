@@ -62,15 +62,19 @@ enum Simulation: String, CaseIterable, Identifiable {
             return SimulatedMouse(model: model(3), behavior: behavior, reports: Sample.reports)
         case .olderUnknown:
             // Wears the R1's identifiers but holds an older X3's settings
+            var behavior = Behavior(answers: [.polling, .lighting, .dpi])
+            behavior.needsPreamble = true
             return SimulatedMouse(
                 model: model(3),
-                behavior: Behavior(answers: [.polling, .lighting, .dpi, .profiles]),
+                behavior: behavior,
                 reports: Self.defaults(for: KnownModel.olderUnits[1])
             )
         case .olderX6:
+            var behavior = Behavior(answers: [.version, .polling, .lighting, .dpi])
+            behavior.needsPreamble = true
             return SimulatedMouse(
                 model: model(3),
-                behavior: Behavior(),
+                behavior: behavior,
                 versionReport: olderX6Version,
                 reports: Self.defaults(for: KnownModel.olderUnits[0])
             )

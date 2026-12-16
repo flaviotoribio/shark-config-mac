@@ -121,6 +121,8 @@ public final class MouseConnection: @unchecked Sendable {
     /// Reports the mouse has returned. One of these going unanswered means the mouse stopped
     /// answering, and the reads right after it are skipped instead of each timing out
     private var answered: Set<ReportKey> = []
+    /// Sent before each settings report, for a model that needs it. Only touched on `queue`
+    private var preamble: [UInt8]?
     private var wentQuietAt: Date?
     private var isQuiet: Bool { wentQuietAt.map { Date().timeIntervalSince($0) < 1 } ?? false }
 
@@ -177,6 +179,15 @@ public final class MouseConnection: @unchecked Sendable {
             guard let again = attempt(.version), base.refined(byVersionReport: again) == refined else { return nil }
             return refined
         }
+    }
+
+    /// Settles how this mouse is written to, once its model is known
+    public func prepare(for model: KnownModel) {
+        queue.sync { preamble = model.writePreamble }
+    }
+
+    private func writePreamble() throws {
+        if let preamble { try write(preamble) }
     }
 
     /// Asks again for the reports the mouse left unanswered before
@@ -306,6 +317,7 @@ public final class MouseConnection: @unchecked Sendable {
         var report = report
         report[2] = UInt8(profile)
         return try queue.sync {
+            try writePreamble()
             let start = Date()
             try write(report)
             if readingBack, !unanswered.contains(key), let readBack = try? read(spec, profile: profile) {
@@ -388,6 +400,7 @@ public final class MouseConnection: @unchecked Sendable {
         }
         try queue.sync {
             for report in reports {
+                try writePreamble()
                 let start = Date()
                 for page in format.pages(of: report, throughReceiver: !isWired) { try write(page) }
                 if format.isReadable, !unanswered.contains(.macro),

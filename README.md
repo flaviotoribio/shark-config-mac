@@ -61,7 +61,7 @@ The app reads whatever the mouse returns and works without the rest:
 - Models other than the R1 do not report their button assignments (the V3, V3 Pro and V6 do, when they answer), nor most of their macros.
 - Each model offers the buttons its hardware lets you reassign.
 
-Older X3 and X6 units identify themselves as an R1. The app tells them apart by their firmware version report; if the mouse does not answer that, it asks which of the three it is (`--model` in `sharkctl`). They work like the current X3 and X6, and the older X3 adds lift-off distance (1 or 2 mm). This is untested.
+Older X3 and X6 units identify themselves as an R1. The app tells them apart by their firmware version report; if the mouse does not answer that, it asks which of the three it is (`--model` in `sharkctl`). They work like the current X3 and X6, and the older X3 adds lift-off distance (1 or 2 mm). These units ignore a change unless it follows a report naming their single profile, so the app sends that first. This is untested.
 
 Limits:
 

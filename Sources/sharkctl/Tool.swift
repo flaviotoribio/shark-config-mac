@@ -16,6 +16,7 @@ struct Tool {
     init(device: Device, profile requested: Int?, model chosen: String?) throws {
         self.device = device
         model = try device.identifyModel(chosen: chosen)
+        device.mouse.prepare(for: model)
         profile = requested ?? device.mouse.activeProfile()
         let read = device.mouse.readAll(for: model, profile: profile)
         (raw, assumed) = FactoryDefaults.completing(read, for: model, isWired: device.mouse.isWired)

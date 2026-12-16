@@ -13,6 +13,9 @@ public final class SimulatedMouse: MouseLink, @unchecked Sendable {
         public var repliesToWrites = true
         /// What that status reply says
         public var acceptsWrites = true
+        /// Whether a settings report only counts right after the report naming profile 1 of 1,
+        /// as on older units
+        public var needsPreamble = false
         public var isBehindDongle = false
         /// 0 makes every exchange instant, for unit tests
         public var timeScale = 1.0
@@ -35,6 +38,7 @@ public final class SimulatedMouse: MouseLink, @unchecked Sendable {
     private var stored: [Int: RawReports] = [:]
     /// The read the last handshake allowed
     private var granted: (id: UInt8, profile: Int)?
+    private var lastWasPreamble = false
     private var batteryTimer: Timer?
     var onInput: (([UInt8]) -> Void)?
 
@@ -139,7 +143,10 @@ public final class SimulatedMouse: MouseLink, @unchecked Sendable {
                 granted = key.map(behavior.answers.contains) == true ? (report[1], Int(report[4])) : nil
                 return nil
             }
-            if behavior.storesWrites { store(report) }
+            let isPreamble = id == ReadSpec.profiles.id
+            let counts = !behavior.needsPreamble || isPreamble || lastWasPreamble
+            lastWasPreamble = isPreamble
+            if behavior.storesWrites, counts { store(report) }
             return behavior.repliesToWrites ? [model.id, 0x50, behavior.acceptsWrites ? 0x00 : 0x01, id] : nil
         }
         if let reply { send(reply) }

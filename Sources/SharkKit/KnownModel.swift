@@ -29,6 +29,13 @@ public struct KnownModel: Equatable, Sendable {
     public var displayName: String { "Attack Shark \(name)" }
     public var maximumDPI: Int { dpiEncoding.values.last ?? 0 }
     public var isOlderUnit: Bool { versionMarker != nil }
+
+    /// A report the mouse must receive right before each settings report, or it acknowledges
+    /// the settings and ignores them. Older units need their one profile named this way;
+    /// models with several profiles must never get it, since it would leave them with one
+    public var writePreamble: [UInt8]? {
+        isOlderUnit ? ProfileSettings(current: 1, count: 1).writeReport : nil
+    }
     /// Models from slot 7 on announce a rate change as positions in the rate lists; the earlier
     /// ones send the code stored in the polling report
     var pollingEventHoldsPositions: Bool { slot >= 7 }
