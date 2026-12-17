@@ -49,7 +49,7 @@ public struct ReadSpec: Sendable {
     /// Through the dongle a read sometimes returns leftover data, so every read is checked against
     /// the report's length and its checksum or complement byte
     public func isPlausible(_ report: [UInt8]) -> Bool {
-        guard report.count == length, report[1] == UInt8(length) else { return false }
+        guard report.count == length, declaresLength(report) else { return false }
         if let checksumIndex { return Checksum.matches(report, at: checksumIndex) }
         if key == .polling { return report[3] != 0 && report[3] ^ report[4] == 0xff }
         if key == .profiles { return ProfileSettings(report: report) != nil }
@@ -61,6 +61,11 @@ public struct ReadSpec: Sendable {
     var settingsRange: Range<Int> {
         if let checksumIndex { return 3..<(checksumIndex + 2) }
         return key == .polling ? 3..<5 : 3..<length
+    }
+
+    /// Byte 1 of an answer is the report's length. Some units count two bytes more
+    private func declaresLength(_ report: [UInt8]) -> Bool {
+        report[1] == UInt8(length) || length <= 0xfd && report[1] == UInt8(length + 2)
     }
 
     /// The header every written report starts with: ID, length, 01
@@ -80,7 +85,7 @@ public struct ReadSpec: Sendable {
 
     /// The "allow one read" request. Its fifth byte names the profile to read
     public func request(profile: Int = 1) -> [UInt8] {
-        precondition(id != MouseUSB.bootloaderReport, "Report 0x10 must never be requested.")
+        precondition(!MouseUSB.forbiddenReports.contains(id), "Reports 0x07 and 0x10 must never be requested")
         let selector = isPerProfile ? UInt8(profile) : 0
         return [MouseUSB.handshakeReport, id, UInt8(length), 0x00, selector, 0x00, 0x00, 0x00]
     }

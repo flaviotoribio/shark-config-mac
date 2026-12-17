@@ -59,12 +59,38 @@ final class ReadSpecTests: XCTestCase {
         XCTAssertEqual(request, [0xa0, 0x0b, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00])
     }
 
-    func testNoSpecAsksForTheBootloaderReport() {
+    func testNoSpecAsksForAForbiddenReport() {
         let specs = ReadSpec.all
 
-        let ids = specs.map(\.id)
+        let ids = Set(specs.map(\.id))
 
-        XCTAssertFalse(ids.contains(MouseUSB.bootloaderReport))
+        XCTAssertEqual(MouseUSB.forbiddenReports, [0x07, 0x10])
+        XCTAssertTrue(ids.isDisjoint(with: MouseUSB.forbiddenReports))
+    }
+
+    func testAnswerCountingTwoBytesMoreIsAccepted() {
+        let read: [UInt8] = [
+            0x04, 0x3a, 0x01, 0x00, 0x00, 0x3f, 0x00, 0x01, 0x0f, 0x17, 0x1f, 0x3f, 0x6f, 0x07, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x04, 0xff, 0x00, 0x00, 0x00, 0xff, 0x00, 0x00,
+            0x00, 0xff, 0xff, 0xff, 0x00, 0x00, 0xff, 0xff, 0xff, 0x00, 0xff, 0xff, 0x40, 0x00, 0xff, 0xff,
+            0xff, 0x01, 0x0e, 0x74, 0x00, 0x00, 0x00, 0x00,
+        ]
+        let olderX6 = KnownModel.olderUnits[0]
+
+        let isPlausible = ReadSpec.dpi.isPlausible(read)
+        let settings = DPISettings(report: read, encoding: olderX6.dpiEncoding)
+
+        XCTAssertTrue(isPlausible)
+        XCTAssertEqual(settings?.stages.prefix(6).map(\.dpi), [800, 1200, 1600, 3200, 5600, 26000])
+    }
+
+    func testAnswerDeclaringAnotherLengthIsRejected() {
+        var report = Sample.reports[.dpi]!
+        report[1] += 1
+
+        let isPlausible = ReadSpec.dpi.isPlausible(report)
+
+        XCTAssertFalse(isPlausible)
     }
 
     func testCapturedReportsPassTheReadCheck() {

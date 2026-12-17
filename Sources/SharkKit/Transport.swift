@@ -260,7 +260,7 @@ public final class MouseConnection: @unchecked Sendable {
         }
     }
 
-    /// The settings reports this app may send. Anything else, including 0x10, is refused
+    /// The settings reports this app may send. Anything else, including 0x07 and 0x10, is refused
     private static let settingsReports: Set<UInt8> = [0x04, 0x05, 0x06, 0x08, 0x09, 0x0c]
 
     /// The only place that sends anything to the mouse
@@ -268,6 +268,10 @@ public final class MouseConnection: @unchecked Sendable {
         precondition(
             report.first == MouseUSB.handshakeReport || MouseConnection.settingsReports.contains(report[0]),
             "Report not on the write allowlist"
+        )
+        precondition(
+            report[0] != MouseUSB.handshakeReport || !MouseUSB.forbiddenReports.contains(report[1]),
+            "Reports 0x07 and 0x10 must never be requested"
         )
         let result = link.setFeature(report)
         DebugLog.shared.traffic("SET", device: tag, report, result: result)
@@ -489,6 +493,7 @@ public final class MouseConnection: @unchecked Sendable {
     }
 
     private func getFeature(_ id: UInt8, length: Int) throws -> [UInt8] {
+        precondition(!MouseUSB.forbiddenReports.contains(id), "Reports 0x07 and 0x10 must never be read")
         let (result, report) = link.getFeature(id, length: length)
         DebugLog.shared.traffic("GET", device: tag, result == kIOReturnSuccess ? report : [id], result: result)
         guard result == kIOReturnSuccess else { throw MouseError.readFailed(report: id, code: result) }

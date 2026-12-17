@@ -14,6 +14,9 @@ public enum MouseUSB {
     public static let eventReport: UInt8 = 0x03
     /// Report 0x10 switches the mouse into its firmware bootloader. Never touch it
     public static let bootloaderReport: UInt8 = 0x10
+    /// Reports that must never be requested, read or sent
+    /// 0x10 and 0x07 may enter bootloader mode and changes its enumeration
+    public static let forbiddenReports: Set<UInt8> = [0x07, bootloaderReport]
 }
 
 public func hexString(_ bytes: [UInt8]) -> String {
