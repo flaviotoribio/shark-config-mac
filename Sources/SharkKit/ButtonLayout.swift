@@ -26,6 +26,19 @@ public struct ButtonLayout: Equatable, Sendable {
 
     public func defaultBinding(forSlot slot: Int) -> ButtonBinding { defaults[slot - 1] }
 
+    /// Whether a button report read from a mouse can come from a model with this layout. The
+    /// slots a user cannot reassign must hold what this layout puts there, and no slot a user
+    /// can reassign may hold the mode key, which is never on offer
+    func fits(_ report: [UInt8]) -> Bool {
+        guard report.count == ReadSpec.buttons.length else { return false }
+        let assignable = Set(controls.map(\.slot))
+        return defaults.enumerated().allSatisfy { index, binding in
+            let action = report[3 + index * 3]
+            if assignable.contains(index + 1) { return action != ButtonBinding.modeKeyAction }
+            return binding == ButtonFunction.disabled.binding || action == binding.action
+        }
+    }
+
     /// The button report holding the default layout
     public var defaultReport: [UInt8] {
         var report = [UInt8](repeating: 0, count: ReadSpec.buttons.length)

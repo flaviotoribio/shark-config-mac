@@ -60,6 +60,23 @@ final class KnownModelTests: XCTestCase {
         XCTAssertEqual(recognized, ["R1", "R1", nil, nil])
     }
 
+    func testButtonReportNamesEachModelSharingTheR1Identifiers() {
+        let r1 = model(slot: 3)
+        let (olderX6, olderX3) = (KnownModel.olderUnits[0], KnownModel.olderUnits[1])
+        let capturedR1 = Sample.reports[.buttons]!
+        let capturedX3 = Captured.x3WithR1Identifiers[.buttons]!
+        var reassignedX6 = olderX6.buttonLayout.defaultReport
+        reassignedX6[3 + 4 * 3] = ButtonFunction.forward.binding.action
+        var unfamiliar = capturedR1
+        unfamiliar[3 + 16 * 3] = 0x02
+
+        let recognized = [capturedR1, capturedX3, olderX6.buttonLayout.defaultReport, reassignedX6, unfamiliar].map {
+            r1.recognized(byButtonReport: $0)
+        }
+
+        XCTAssertEqual(recognized, [r1, olderX3, olderX6, olderX6, nil])
+    }
+
     func testModelWithItsOwnIdentifiersIsRecognizedWhateverItsVersionReport() {
         let x11 = model(slot: 4)
 

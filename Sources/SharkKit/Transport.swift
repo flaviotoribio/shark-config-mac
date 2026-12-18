@@ -168,13 +168,21 @@ public final class MouseConnection: @unchecked Sendable {
         readReport(.profiles).flatMap(ProfileSettings.init(report:))?.current ?? 1
     }
 
-    /// Tells which of the models sharing these identifiers this mouse is, from its version
-    /// report. Nil when that cannot be read or fits none of them, and more than one is possible
+    /// Tells which of the models sharing these identifiers this mouse is: from the buttons it
+    /// holds in slots nobody can reassign, else from its version report. Nil when neither
+    /// settles it and more than one is possible
     public func identify(_ model: KnownModel) -> KnownModel? {
         let base = model.candidates[0]
         guard base.candidates.count > 1 else { return base }
         return queue.sync {
-            guard let report = attempt(.version) else { return nil }
+            let buttons = unanswered.contains(.buttons) ? nil : attempt(.buttons)
+            let version = attempt(.version)
+            if let byButtons = buttons.flatMap(base.recognized(byButtonReport:)) {
+                // A version report naming another model leaves the choice open
+                let marked = version.map(base.refined(byVersionReport:))
+                return marked == nil || marked == base || marked == byButtons ? byButtons : nil
+            }
+            guard let report = version else { return nil }
             let recognized = base.recognized(byVersionReport: report)
             guard recognized != base else { return base }
             // Taking a mouse for another model changes how it is written to, so one reply is not enough

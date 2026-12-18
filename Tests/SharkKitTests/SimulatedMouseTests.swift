@@ -82,12 +82,21 @@ final class SimulatedMouseTests: XCTestCase {
 
     func testVersionReportTellsAnOlderUnitApart() {
         let r1 = Captured.model
-        let older = mouse(version: [0x0b, 0x08, 0x01, 0x02, 0x80, 0x80, 0x80, 0x80])
+        let marked: [UInt8] = [0x0b, 0x08, 0x01, 0x02, 0x80, 0x80, 0x80, 0x80]
+        let older = mouse(answers: SimulatedMouse.everyReport.subtracting([.buttons]), version: marked)
         let current = mouse()
 
         let models = [older, current].map { $0.connect().identify(r1)?.name }
 
         XCTAssertEqual(models, ["X3 (older version)", "R1"])
+    }
+
+    func testButtonsAndVersionReportNamingDifferentModelsLeaveTheChoiceOpen() {
+        let simulated = mouse(version: [0x0b, 0x08, 0x01, 0x02, 0x81, 0x81, 0x81, 0x81], reports: Captured.x3WithR1Identifiers)
+
+        let identified = simulated.connect().identify(simulated.model)
+
+        XCTAssertNil(identified)
     }
 
     func testMouseThatSharesIdentifiersAndHidesItsVersionIsNotGuessed() {
@@ -189,11 +198,29 @@ final class SimulatedMouseTests: XCTestCase {
     }
 
     func testMouseWithAnUnfamiliarVersionReportIsNotTakenForAnR1() {
-        let simulated = mouse(version: Captured.x3WithR1Identifiers[.version]!, reports: Captured.x3WithR1Identifiers)
+        let answers = SimulatedMouse.everyReport.subtracting([.buttons])
+        let version = Captured.x3WithR1Identifiers[.version]!
+        let simulated = mouse(answers: answers, version: version, reports: Captured.x3WithR1Identifiers)
 
         let identified = simulated.connect().identify(simulated.model)
 
         XCTAssertNil(identified)
+    }
+
+    func testFixedButtonsTellTheX3FromTheR1() {
+        let simulated = mouse(version: Captured.x3WithR1Identifiers[.version]!, reports: Captured.x3WithR1Identifiers)
+
+        let identified = simulated.connect().identify(simulated.model)
+
+        XCTAssertEqual(identified, KnownModel.olderUnits[1])
+    }
+
+    func testR1WithTheNewerVersionReportIsStillAnR1() {
+        let simulated = mouse(version: [0x0b, 0x0a, 0x10, 0x00, 0x83, 0x01, 0x01, 0x00], reports: Sample.reports)
+
+        let identified = simulated.connect().identify(simulated.model)
+
+        XCTAssertEqual(identified, simulated.model)
     }
 
     func testCapturedX3ReadsWithItsFactorySettings() {

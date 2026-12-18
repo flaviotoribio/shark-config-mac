@@ -172,6 +172,12 @@ public struct KnownModel: Equatable, Sendable {
         return report.count >= 8 && report[5..<8].allSatisfy { $0 == 0 } ? self : nil
     }
 
+    /// The one model sharing these identifiers whose fixed buttons a button report shows
+    public func recognized(byButtonReport report: [UInt8]) -> KnownModel? {
+        let fitting = candidates.filter { $0.buttonLayout.fits(report) }
+        return fitting.count == 1 ? fitting[0] : nil
+    }
+
     public static func with(id: UInt8) -> KnownModel? { all.first { $0.id == id } }
     public static func with(wiredProductID: Int) -> KnownModel? { all.first { $0.wiredProductID == wiredProductID } }
 }
