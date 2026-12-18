@@ -452,13 +452,10 @@ final class MouseModel: ObservableObject {
             let new = reported.connected(byCable: isWired)
             if new != battery { battery = new }
         case .dpiStage(let stage):
-            // The DPI button was pressed. The editor follows it too, unless
-            // the stage in use is itself being edited there
-            let wasFollowing = dpiDraft?.activeStage == settings?.dpi?.activeStage
+            // The DPI button was pressed. The editor follows it, over a stage picked there
+            // and not applied yet: the press is the later choice, and is already in effect
             settings?.dpi?.activeStage = stage
-            if wasFollowing, let count = dpiDraft?.stageCount, stage < count {
-                dpiDraft?.activeStage = stage
-            }
+            if let count = dpiDraft?.stageCount, stage < count { dpiDraft?.activeStage = stage }
         case .polling(let value):
             settings?.polling = knownModel?.polling(fromEvent: value)
             confirmPollingRate()
