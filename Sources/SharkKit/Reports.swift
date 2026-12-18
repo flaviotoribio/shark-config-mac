@@ -48,8 +48,8 @@ public struct ReadSpec: Sendable {
 
     /// Through the dongle a read sometimes returns leftover data, so every read is checked against
     /// the report's length and its checksum or complement byte
-    public func isPlausible(_ report: [UInt8]) -> Bool {
-        guard report.count == length, declaresLength(report) else { return false }
+    public func isPlausible(_ report: [UInt8], throughDongle: Bool = false) -> Bool {
+        guard report.count == length, declaresLength(report, throughDongle: throughDongle) else { return false }
         if let checksumIndex { return Checksum.matches(report, at: checksumIndex) }
         if key == .polling { return report[3] != 0 && report[3] ^ report[4] == 0xff }
         if key == .profiles { return ProfileSettings(report: report) != nil }
@@ -63,9 +63,10 @@ public struct ReadSpec: Sendable {
         return key == .polling ? 3..<5 : 3..<length
     }
 
-    /// Byte 1 of an answer is the report's length. Some units count two bytes more
-    private func declaresLength(_ report: [UInt8]) -> Bool {
-        report[1] == UInt8(length) || length <= 0xfd && report[1] == UInt8(length + 2)
+    /// Byte 1 of an answer is the report's length. Some dongles count two bytes more. By cable
+    /// another length means the mouse returned what it held for an earlier request
+    private func declaresLength(_ report: [UInt8], throughDongle: Bool) -> Bool {
+        report[1] == UInt8(length) || throughDongle && length <= 0xfd && report[1] == UInt8(length + 2)
     }
 
     /// The header every written report starts with: ID, length, 01

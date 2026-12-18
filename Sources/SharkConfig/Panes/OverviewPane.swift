@@ -45,6 +45,9 @@ struct OverviewPane: View {
                 } label: {
                     Label(batteryStatus(battery), systemImage: batterySymbol(battery))
                 }
+            } else if model.isBatterySilent {
+                Text("This mouse has not reported its battery over the cable. Some only do through the 2.4G dongle.")
+                    .foregroundStyle(.secondary)
             } else {
                 Text("Waiting for the mouse to report its battery…").foregroundStyle(.secondary)
             }

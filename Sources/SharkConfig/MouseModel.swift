@@ -30,6 +30,8 @@ final class MouseModel: ObservableObject {
     /// The models the mouse may be while it has not said which
     @Published private(set) var modelChoices: [KnownModel] = []
     @Published private(set) var battery: Battery?
+    /// Set when a mouse on its cable has gone a while without reporting its battery
+    @Published private(set) var isBatterySilent = false
     @Published private(set) var deviceName = ""
     @Published private(set) var isWired = true
     @Published private(set) var deviceDetails: DeviceDetails?
@@ -149,6 +151,14 @@ final class MouseModel: ObservableObject {
         guard best !== mouse else { return }
         mouse = best
         battery = nil
+        isBatterySilent = false
+        if let best, best.isWired {
+            Task { [weak self] in
+                try? await Task.sleep(for: .seconds(15))
+                guard let self, self.mouse === best, self.battery == nil else { return }
+                self.isBatterySilent = true
+            }
+        }
         unknownModelID = nil
         knownModel = best?.wiredModel
         baseModel = knownModel

@@ -17,6 +17,8 @@ public final class SimulatedMouse: MouseLink, @unchecked Sendable {
         /// as on older units
         public var needsPreamble = false
         public var isBehindDongle = false
+        /// The reports whose first two requests go unanswered
+        public var slowToAnswer: Set<ReportKey> = []
         /// 0 makes every exchange instant, for unit tests
         public var timeScale = 1.0
 
@@ -38,6 +40,7 @@ public final class SimulatedMouse: MouseLink, @unchecked Sendable {
     private var stored: [Int: RawReports] = [:]
     /// The read the last handshake allowed
     private var granted: (id: UInt8, profile: Int)?
+    private var ignoredRequests: [ReportKey: Int] = [:]
     private var lastWasPreamble = false
     private var batteryTimer: Timer?
     var onInput: (([UInt8]) -> Void)?
@@ -140,6 +143,11 @@ public final class SimulatedMouse: MouseLink, @unchecked Sendable {
             }
             if id == MouseUSB.handshakeReport {
                 let key = ReportKey.allCases.first { ReadSpec.spec(for: $0).id == report[1] }
+                if let key, behavior.slowToAnswer.contains(key), ignoredRequests[key, default: 0] < 2 {
+                    ignoredRequests[key, default: 0] += 1
+                    granted = nil
+                    return nil
+                }
                 granted = key.map(behavior.answers.contains) == true ? (report[1], Int(report[4])) : nil
                 return nil
             }

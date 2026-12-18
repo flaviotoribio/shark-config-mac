@@ -207,6 +207,14 @@ final class SimulatedMouseTests: XCTestCase {
         XCTAssertNil(identified)
     }
 
+    func testReportsDroppedOnceAreAskedForAgainInTheSameRead() {
+        let simulated = mouse { $0.slowToAnswer = [.polling, .lighting] }
+
+        let raw = simulated.connect().readAll(for: simulated.model)
+
+        XCTAssertEqual(Set(raw.keys), SimulatedMouse.everyReport)
+    }
+
     func testFixedButtonsTellTheX3FromTheR1() {
         let simulated = mouse(version: Captured.x3WithR1Identifiers[.version]!, reports: Captured.x3WithR1Identifiers)
 

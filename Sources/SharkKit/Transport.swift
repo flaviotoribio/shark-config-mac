@@ -268,6 +268,10 @@ public final class MouseConnection: @unchecked Sendable {
                 if key != .buttons || layout.isReadable || layout.isInCombinedReport { raw[key] = report }
             }
             fetch(.profiles)
+            // A mouse that answered some requests may have dropped the others just this once
+            if remembering, !raw.isEmpty {
+                for spec in wanted + [.profiles] where missed.remove(spec.key) != nil { fetch(spec) }
+            }
             // What a mouse returned before it stopped answering is not a whole picture
             if endQuiet() { return [:] }
             // Only a mouse that answered something is known to be awake
@@ -547,7 +551,7 @@ public final class MouseConnection: @unchecked Sendable {
             var report = try getFeature(spec.id, length: spec.length)
             // The firmware sometimes leaves a stale value in the ID position
             report[0] = spec.id
-            if spec.isPlausible(report), spec.isAnswer(report, forProfile: profile) { return report }
+            if spec.isPlausible(report, throughDongle: !isWired), spec.isAnswer(report, forProfile: profile) { return report }
             lastWasGarbled = true
             pause(150_000)
         }

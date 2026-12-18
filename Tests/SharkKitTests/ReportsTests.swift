@@ -77,11 +77,21 @@ final class ReadSpecTests: XCTestCase {
         ]
         let olderX6 = KnownModel.olderUnits[0]
 
-        let isPlausible = ReadSpec.dpi.isPlausible(read)
+        let isPlausible = ReadSpec.dpi.isPlausible(read, throughDongle: true)
+        let isPlausibleByCable = ReadSpec.dpi.isPlausible(read)
         let settings = DPISettings(report: read, encoding: olderX6.dpiEncoding)
 
         XCTAssertTrue(isPlausible)
+        XCTAssertFalse(isPlausibleByCable)
         XCTAssertEqual(settings?.stages.prefix(6).map(\.dpi), [800, 1200, 1600, 3200, 5600, 26000])
+    }
+
+    func testProfilesLeftInAVersionAnswerByCableAreRejected() {
+        let stale: [UInt8] = [0x0b, 0x0a, 0x01, 0xfe, 0x05, 0xfa, 0x00, 0x00]
+
+        let isPlausible = ReadSpec.version.isPlausible(stale)
+
+        XCTAssertFalse(isPlausible)
     }
 
     func testAnswerDeclaringAnotherLengthIsRejected() {

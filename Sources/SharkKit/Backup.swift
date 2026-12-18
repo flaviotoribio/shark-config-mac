@@ -196,7 +196,7 @@ public struct Backup: Equatable, Sendable {
         try restorableReports.compactMap { key in
             guard key != .buttons || model.readsButtons, let report = reports[key] else { return nil }
             let spec = ReadSpec.spec(for: key)
-            guard report.first == spec.id, spec.isPlausible(report) else { throw RestoreError.damaged(key) }
+            guard report.first == spec.id, spec.isPlausible(report, throughDongle: true) else { throw RestoreError.damaged(key) }
             if key == .polling, Polling(report: report, scheme: model.polling)?.hertz == nil {
                 throw RestoreError.damaged(key)
             }
