@@ -164,9 +164,49 @@ final class SimulatedMouseTests: XCTestCase {
     func testOnlyOlderUnitsAreSentThePreamble() {
         let models = KnownModel.all + KnownModel.olderUnits
 
-        let needing = models.filter { $0.writePreamble != nil }
+        let needing = models.filter(\.needsWritePreamble)
 
         XCTAssertEqual(needing, KnownModel.olderUnits)
+    }
+
+    func testOlderUnitWithSeveralProfilesKeepsThem() throws {
+        let olderX3 = KnownModel.olderUnits[1]
+        let simulated = mouse(reports: Captured.x3WithR1Identifiers) { $0.needsPreamble = true }
+        let connection = simulated.connect()
+        _ = try connection.apply(ProfileSettings(current: 2, count: 5))
+        connection.prepare(for: olderX3)
+        _ = connection.readAll(for: olderX3, profile: 2)
+        var report = try XCTUnwrap(simulated.report(.dpi))
+        report[2] = 2
+        DebugLog.shared.isEnabled = true
+        defer { DebugLog.shared.isEnabled = false }
+
+        _ = try connection.apply(report, as: .dpi, profile: 2)
+
+        let profiles = connection.readReport(.profiles).flatMap(ProfileSettings.init(report:))
+        XCTAssertEqual(profiles, ProfileSettings(current: 2, count: 5))
+        XCTAssertTrue(DebugLog.shared.text.contains("SET 0c 0a 02 fd 05 fa 00 00 00 00"))
+    }
+
+    func testMouseWithAnUnfamiliarVersionReportIsNotTakenForAnR1() {
+        let simulated = mouse(version: Captured.x3WithR1Identifiers[.version]!, reports: Captured.x3WithR1Identifiers)
+
+        let identified = simulated.connect().identify(simulated.model)
+
+        XCTAssertNil(identified)
+    }
+
+    func testCapturedX3ReadsWithItsFactorySettings() {
+        let olderX3 = KnownModel.olderUnits[1]
+        let simulated = mouse(version: Captured.x3WithR1Identifiers[.version]!, reports: Captured.x3WithR1Identifiers)
+
+        let raw = simulated.connect().readAll(for: olderX3)
+        let settings = MouseSettings(raw: raw, model: olderX3)
+
+        XCTAssertEqual(settings.dpi?.stages.prefix(5).map(\.dpi), [800, 1600, 2400, 3200, 5000])
+        XCTAssertEqual(settings.profiles, ProfileSettings(current: 1, count: 5))
+        XCTAssertNil(settings.version)
+        XCTAssertEqual(raw[.buttons], Captured.x3WithR1Identifiers[.buttons])
     }
 
     func testModelWithProfilesKeepsThemAcrossAChange() throws {

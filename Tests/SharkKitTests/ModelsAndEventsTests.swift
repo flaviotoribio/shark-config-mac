@@ -46,6 +46,28 @@ final class KnownModelTests: XCTestCase {
         XCTAssertEqual(names, ["X6 (older version)", "X3 (older version)", "R1"])
     }
 
+    func testVersionReportThatFitsNoModelLeavesTheChoiceOpen() {
+        let r1 = model(slot: 3)
+        let realR1: [UInt8] = [0x0b, 0x08, 0x01, 0x07, 0x00, 0x00, 0x00, 0x00]
+        let shiftedR1: [UInt8] = [0x0b, 0x08, 0x02, 0x01, 0x07, 0x00, 0x00, 0x00]
+        let x3WithR1Identifiers: [UInt8] = [0x0b, 0x08, 0x10, 0x70, 0x83, 0x01, 0x05, 0x00]
+        let x6WithR1Identifiers: [UInt8] = [0x0b, 0x0a, 0x01, 0x10, 0x40, 0x88, 0x01, 0x01]
+
+        let recognized = [realR1, shiftedR1, x3WithR1Identifiers, x6WithR1Identifiers].map {
+            r1.recognized(byVersionReport: $0)?.name
+        }
+
+        XCTAssertEqual(recognized, ["R1", "R1", nil, nil])
+    }
+
+    func testModelWithItsOwnIdentifiersIsRecognizedWhateverItsVersionReport() {
+        let x11 = model(slot: 4)
+
+        let recognized = x11.recognized(byVersionReport: [0x0b, 0x08, 0x10, 0x70, 0x83, 0x01, 0x05, 0x00])
+
+        XCTAssertEqual(recognized, x11)
+    }
+
     func testOlderUnitsWorkLikeTheModelInTheirSlot() {
         for unit in KnownModel.olderUnits {
             let current = model(slot: unit.slot)
@@ -54,7 +76,8 @@ final class KnownModelTests: XCTestCase {
 
             XCTAssertEqual(refinedAgain, unit)
             XCTAssertEqual(unit.dpiEncoding, current.dpiEncoding)
-            XCTAssertEqual(unit.buttonLayout, current.buttonLayout)
+            XCTAssertEqual(unit.buttonLayout.defaults, current.buttonLayout.defaults)
+            XCTAssertEqual(unit.buttonLayout.controls, current.buttonLayout.controls)
             XCTAssertEqual(unit.macroFormat, current.macroFormat)
         }
     }

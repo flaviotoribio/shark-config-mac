@@ -23,19 +23,24 @@ public struct KnownModel: Equatable, Sendable {
     /// of their version report all hold this value
     public let versionMarker: UInt8?
 
-    public var buttonLayout: ButtonLayout { ButtonLayout.layout(forSlot: slot) }
+    /// Set where a unit is known to return its button report in the order it accepts it,
+    /// though the model in its slot is not
+    let returnsButtons: Bool
+
+    public var buttonLayout: ButtonLayout {
+        var layout = ButtonLayout.layout(forSlot: slot)
+        if returnsButtons { layout.isReadable = true }
+        return layout
+    }
     public var readsButtons: Bool { buttonLayout.isReadable }
     public var macroFormat: MacroFormat { MacroFormat.format(forSlot: slot) }
     public var displayName: String { "Attack Shark \(name)" }
     public var maximumDPI: Int { dpiEncoding.values.last ?? 0 }
     public var isOlderUnit: Bool { versionMarker != nil }
 
-    /// A report the mouse must receive right before each settings report, or it acknowledges
-    /// the settings and ignores them. Older units need their one profile named this way;
-    /// models with several profiles must never get it, since it would leave them with one
-    public var writePreamble: [UInt8]? {
-        isOlderUnit ? ProfileSettings(current: 1, count: 1).writeReport : nil
-    }
+    /// Some older units acknowledge a settings report and ignore it unless a profiles report
+    /// came right before it. The mouse's own profiles are sent back to it for that
+    public var needsWritePreamble: Bool { isOlderUnit }
     /// Models from slot 7 on announce a rate change as positions in the rate lists; the earlier
     /// ones send the code stored in the polling report
     var pollingEventHoldsPositions: Bool { slot >= 7 }
@@ -73,8 +78,10 @@ public struct KnownModel: Equatable, Sendable {
         tenths: Bool = false,
         lighting: Bool = false,
         sleepStep: Int = 30,
-        marker: UInt8? = nil
+        marker: UInt8? = nil,
+        returnsButtons: Bool = false
     ) {
+        self.returnsButtons = returnsButtons
         self.id = id
         self.slot = slot
         self.name = name
@@ -119,7 +126,7 @@ public struct KnownModel: Equatable, Sendable {
     // swift-format-ignore
     public static let olderUnits: [KnownModel] = [
         KnownModel(0x10, 1, "X6 (older version)", 0xfa61, .linear(520), sensor: .plainWithMotionSync, tenths: true, lighting: true, marker: 0x81),
-        KnownModel(0x10, 2, "X3 (older version)", 0xfa61, .linear(520), sensor: .separate, liftOff: oneOrTwoMillimeters, tenths: true, marker: 0x80),
+        KnownModel(0x10, 2, "X3 (older version)", 0xfa61, .linear(520), sensor: .separate, liftOff: oneOrTwoMillimeters, tenths: true, marker: 0x80, returnsButtons: true),
     ]
 
     /// For a write that is read back: tells whether two reports hold the same settings even
@@ -155,6 +162,14 @@ public struct KnownModel: Equatable, Sendable {
             unit.isOlderUnit && report[4..<8].allSatisfy { $0 == unit.versionMarker }
         }
         return older ?? self
+    }
+
+    /// The model a version report names, or nil when it fits none of the models sharing these
+    /// identifiers. The R1 leaves the bytes after its version empty
+    public func recognized(byVersionReport report: [UInt8]) -> KnownModel? {
+        let refined = refined(byVersionReport: report)
+        guard refined == self, candidates.count > 1 else { return refined }
+        return report.count >= 8 && report[5..<8].allSatisfy { $0 == 0 } ? self : nil
     }
 
     public static func with(id: UInt8) -> KnownModel? { all.first { $0.id == id } }

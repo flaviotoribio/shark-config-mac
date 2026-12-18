@@ -52,7 +52,7 @@ The app is not signed with an Apple developer certificate, so macOS blocks it th
 | X8 Pro | 40000 | to 1000 Hz, plus a receiver rate | ✓ | ✓ | ✓ | ✓ | motion sync, lift-off distance |
 | X3 Max | 42000 | to 1000 Hz | ✓ | ✓ | ✓ | ✓ | motion sync, lift-off distance |
 
-Only the R1 has been tested on a real mouse, by cable and through the dongle. The other models are checked against reference values in the unit tests only, so feedback on them is welcome.
+Only the R1 has been fully tested on a real mouse, by cable and through the dongle. An X3 that identifies itself as an R1 was read and had one setting changed. The other models are checked against reference values in the unit tests only, so feedback on them is welcome.
 
 The app reads whatever the mouse returns and works without the rest:
 
@@ -61,7 +61,7 @@ The app reads whatever the mouse returns and works without the rest:
 - Models other than the R1 do not report their button assignments (the V3, V3 Pro and V6 do, when they answer), nor most of their macros.
 - Each model offers the buttons its hardware lets you reassign.
 
-Older X3 and X6 units identify themselves as an R1. The app tells them apart by their firmware version report; if the mouse does not answer that, it asks which of the three it is (`--model` in `sharkctl`). They work like the current X3 and X6, and the older X3 adds lift-off distance (1 or 2 mm). These units ignore a change unless it follows a report naming their single profile, so the app sends that first. This is untested.
+Some X3 and X6 units identify themselves as an R1 (the app calls them "older version"). The app tells them apart by their version report; when that report is missing or fits none of the three, it asks which one the mouse is (`--model` in `sharkctl`). They work like the current X3 and X6, and this X3 adds lift-off distance (1 or 2 mm). Some of these units ignore a change unless a profiles report comes right before it, so the app first sends the mouse its own profiles back. One such X3 (firmware 1.10) was read by cable and through the dongle, and its DPI stage was switched; nothing else was tried on it, and the X6 is untested.
 
 Limits:
 

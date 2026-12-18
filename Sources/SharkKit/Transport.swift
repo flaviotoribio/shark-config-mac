@@ -121,8 +121,10 @@ public final class MouseConnection: @unchecked Sendable {
     /// Reports the mouse has returned. One of these going unanswered means the mouse stopped
     /// answering, and the reads right after it are skipped instead of each timing out
     private var answered: Set<ReportKey> = []
-    /// Sent before each settings report, for a model that needs it. Only touched on `queue`
-    private var preamble: [UInt8]?
+    /// Whether a profiles report goes before each settings report. Only touched on `queue`
+    private var needsPreamble = false
+    /// The profiles the mouse last reported
+    private var lastProfiles: ProfileSettings?
     private var wentQuietAt: Date?
     private var isQuiet: Bool { wentQuietAt.map { Date().timeIntervalSince($0) < 1 } ?? false }
 
@@ -167,27 +169,32 @@ public final class MouseConnection: @unchecked Sendable {
     }
 
     /// Tells which of the models sharing these identifiers this mouse is, from its version
-    /// report. Nil when that cannot be read and more than one model is possible
+    /// report. Nil when that cannot be read or fits none of them, and more than one is possible
     public func identify(_ model: KnownModel) -> KnownModel? {
         let base = model.candidates[0]
         guard base.candidates.count > 1 else { return base }
         return queue.sync {
             guard let report = attempt(.version) else { return nil }
-            let refined = base.refined(byVersionReport: report)
-            guard refined != base else { return base }
+            let recognized = base.recognized(byVersionReport: report)
+            guard recognized != base else { return base }
             // Taking a mouse for another model changes how it is written to, so one reply is not enough
-            guard let again = attempt(.version), base.refined(byVersionReport: again) == refined else { return nil }
-            return refined
+            guard let again = attempt(.version), base.recognized(byVersionReport: again) == recognized else { return nil }
+            return recognized
         }
     }
 
     /// Settles how this mouse is written to, once its model is known
     public func prepare(for model: KnownModel) {
-        queue.sync { preamble = model.writePreamble }
+        queue.sync { needsPreamble = model.needsWritePreamble }
     }
 
+    /// The mouse's own profiles, so that nothing changes. Only a mouse that never reported
+    /// any is named a single profile
     private func writePreamble() throws {
-        if let preamble { try write(preamble) }
+        guard needsPreamble else { return }
+        if !unanswered.contains(.profiles) { _ = attempt(.profiles, tracking: false) }
+        let profiles = lastProfiles ?? ProfileSettings(current: 1, count: 1)
+        if let report = profiles.writeReport { try write(report) }
     }
 
     /// Asks again for the reports the mouse left unanswered before
@@ -211,6 +218,7 @@ public final class MouseConnection: @unchecked Sendable {
         guard !isQuiet else { return nil }
         if let report = try? read(spec, profile: profile) {
             if tracking { answered.insert(spec.key) }
+            if spec.key == .profiles, let profiles = ProfileSettings(report: report) { lastProfiles = profiles }
             wentQuietAt = nil
             return report
         }

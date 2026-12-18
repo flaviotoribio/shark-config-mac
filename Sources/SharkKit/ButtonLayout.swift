@@ -15,7 +15,7 @@ public struct ButtonLayout: Equatable, Sendable {
     public let defaults: [ButtonBinding]
     /// Some models return the slots in a different order than they accept them. For those the
     /// report is never read: the whole layout is sent each time, starting from the defaults
-    public let isReadable: Bool
+    public internal(set) var isReadable: Bool
     /// Models that cannot return the button report on its own but repeat it, in the order they
     /// accept it, inside the combined report
     public let isInCombinedReport: Bool
