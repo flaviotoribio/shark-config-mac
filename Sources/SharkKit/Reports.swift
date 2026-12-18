@@ -132,4 +132,11 @@ public struct FirmwareVersion: Equatable, Sendable {
         major = d[2]
         minor = d[3]
     }
+
+    /// The release number a mouse on its cable gives the computer, which is its firmware version
+    public init?(deviceRelease: Int?) {
+        guard let deviceRelease, (1...0xffff).contains(deviceRelease) else { return nil }
+        major = UInt8(deviceRelease >> 8)
+        minor = UInt8(deviceRelease & 0xff)
+    }
 }

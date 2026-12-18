@@ -215,6 +215,15 @@ final class SimulatedMouseTests: XCTestCase {
         XCTAssertEqual(Set(raw.keys), SimulatedMouse.everyReport)
     }
 
+    func testFirmwareComesFromTheVersionReportBeforeTheDeviceRelease() {
+        let r1 = mouse().connect()
+        let settings = MouseSettings(raw: r1.readAll(for: model(slot: 3)), model: model(slot: 3))
+
+        let versions = [r1.firmware(from: settings)?.text, r1.firmware(from: nil)?.text]
+
+        XCTAssertEqual(versions, ["1.07", nil])
+    }
+
     func testFixedButtonsTellTheX3FromTheR1() {
         let simulated = mouse(version: Captured.x3WithR1Identifiers[.version]!, reports: Captured.x3WithR1Identifiers)
 

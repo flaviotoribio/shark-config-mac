@@ -94,6 +94,14 @@ final class ReadSpecTests: XCTestCase {
         XCTAssertFalse(isPlausible)
     }
 
+    func testDeviceReleaseReadsAsAFirmwareVersion() {
+        let releases: [Int?] = [0x0110, 0x0107, 0, nil]
+
+        let versions = releases.map { FirmwareVersion(deviceRelease: $0)?.text }
+
+        XCTAssertEqual(versions, ["1.10", "1.07", nil, nil])
+    }
+
     func testAnswerDeclaringAnotherLengthIsRejected() {
         var report = Sample.reports[.dpi]!
         report[1] += 1

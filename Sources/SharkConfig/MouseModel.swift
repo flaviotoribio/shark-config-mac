@@ -78,6 +78,7 @@ final class MouseModel: ObservableObject {
     private var activeProfile: Int { settings?.profiles?.current ?? 1 }
     private var readsButtons: Bool { knownModel?.readsButtons ?? true }
     /// Whether the mouse answered no read at all
+    var firmware: FirmwareVersion? { mouse?.firmware(from: settings) ?? settings?.version }
     var isSilent: Bool { raw != nil && assumed.isSuperset(of: [.polling, .lighting, .dpi]) && settings?.version == nil }
 
     /// Whether a report was left out by the mouse, as opposed to one its model never returns
@@ -501,7 +502,7 @@ final class MouseModel: ObservableObject {
         if let simulation { lines.append("Simulated mouse: \(simulation.title)") }
         lines.append("Model: \(modelName)" + ((knownModel?.id ?? unknownModelID).map { String(format: ", id 0x%02x", $0) } ?? ""))
         lines.append("Connection: \(mouse == nil ? "none" : isWired ? "USB cable" : "2.4G dongle"), state: \(phase)")
-        lines.append("Firmware: \(settings?.version?.text ?? "unknown")")
+        lines.append("Firmware: \(firmware?.text ?? "unknown")")
         if let battery { lines.append(String(format: "Battery: %d%%, status 0x%02x", battery.percent, battery.status)) }
         if !assumed.isEmpty { lines.append("Not returned by the mouse: \(assumed.map(\.rawValue).sorted().joined(separator: ", "))") }
         for spec in ReadSpec.all {
@@ -547,7 +548,7 @@ final class MouseModel: ObservableObject {
         guard panel.runModal() == .OK, let url = panel.url else { return }
 
         let name = isDemo ? "demo data" : deviceName
-        let firmware = settings?.version?.text ?? ""
+        let firmware = firmware?.text ?? ""
         let gameMode = acceleration?.isOff
         let profileInUse = activeProfile
         let mouse = mouse

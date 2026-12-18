@@ -60,7 +60,7 @@ struct OverviewPane: View {
         }
 
         Section {
-            LabeledContent("Firmware", value: settings.version?.text ?? "Unknown")
+            LabeledContent("Firmware", value: model.firmware?.text ?? "Unknown")
             if !model.isSilent { AssumedWarning(keys: [.polling]) }
             if let polling = settings.polling {
                 if model.isDemo {

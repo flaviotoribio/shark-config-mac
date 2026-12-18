@@ -31,7 +31,7 @@ struct DevicePane: View {
             rows.append(("Model ID", String(format: "0x%02x", id)))
         }
         rows.append(("Connection", model.isWired ? "USB cable" : "2.4G dongle"))
-        rows.append(("Firmware", settings.version?.text ?? "Unknown"))
+        rows.append(("Firmware", model.firmware?.text ?? "Unknown"))
         if let battery = model.battery {
             rows.append(("Battery", String(format: "%d%%, status 0x%02x", battery.percent, battery.status)))
         }

@@ -145,6 +145,12 @@ public final class MouseConnection: @unchecked Sendable {
     public var isWired: Bool { productID != MouseUSB.dongleProductID }
 
     public var details: DeviceDetails { link.details }
+
+    /// The firmware version: from the version report, else what the mouse tells the computer
+    /// on its cable. A dongle tells its own
+    public func firmware(from settings: MouseSettings?) -> FirmwareVersion? {
+        settings?.version ?? (isWired ? FirmwareVersion(deviceRelease: details.deviceRelease) : nil)
+    }
     /// Names this device in the debug log
     var tag: String { String(format: "%04x", productID) }
 

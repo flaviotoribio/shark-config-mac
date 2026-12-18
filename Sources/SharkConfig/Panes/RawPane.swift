@@ -30,7 +30,7 @@ struct RawPane: View {
     }
 
     private func copy() {
-        let firmware = model.settings?.version?.text ?? "unknown"
+        let firmware = model.firmware?.text ?? "unknown"
         let header = "\(model.modelName), firmware \(firmware), \(model.isWired ? "USB cable" : "2.4G dongle")"
         let text = [header] + reports.map { "\($0.title)\n\(hexString($0.bytes))" }
         NSPasteboard.general.clearContents()

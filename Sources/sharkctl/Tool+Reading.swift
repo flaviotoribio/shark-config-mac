@@ -14,7 +14,7 @@ extension Tool {
     func printSettings() {
         let settings = MouseSettings(raw: raw, model: model)
         printRow("Device", "\(model.displayName) (\(mouse.isWired ? "USB cable" : "2.4G dongle"))")
-        printRow("Firmware", settings.version?.text ?? "?")
+        printRow("Firmware", mouse.firmware(from: settings)?.text ?? "?")
         device.printBattery()
         settings.polling.map(printPolling)
         settings.dpi.map(printDPI)

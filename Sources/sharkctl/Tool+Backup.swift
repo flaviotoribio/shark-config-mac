@@ -7,7 +7,7 @@ extension Tool {
         let backup = Backup(
             model: model,
             deviceName: mouse.name,
-            firmware: MouseSettings(raw: raw, model: model).version?.text ?? "",
+            firmware: mouse.firmware(from: MouseSettings(raw: raw, model: model))?.text ?? "",
             savedAt: Date(),
             profileSettings: contents.profiles[1]?[.profiles].flatMap(ProfileSettings.init(report:)),
             profiles: contents.profiles,
