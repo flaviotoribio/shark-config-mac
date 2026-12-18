@@ -48,7 +48,7 @@ final class CombinedReportTests: XCTestCase {
 }
 
 final class AssumedReportTests: XCTestCase {
-    private var everyModel: [KnownModel] { KnownModel.all + KnownModel.olderUnits }
+    private var everyModel: [KnownModel] { KnownModel.all + KnownModel.variants }
 
     func testEveryModelHasAValidDefaultForEachSettingsReport() throws {
         for model in everyModel {
@@ -182,8 +182,8 @@ final class AssumedReportTests: XCTestCase {
         XCTAssertEqual(Set(distances), [.oneMillimeter])
     }
 
-    func testOlderX3ShipsWithRippleControlAndMotionSyncOff() {
-        let units = KnownModel.olderUnits
+    func testX3VariantShipsWithRippleControlAndMotionSyncOff() {
+        let units = KnownModel.variants
 
         let options = units.map { FactoryDefaults.sensor(for: $0) }
 

@@ -167,7 +167,9 @@ public struct Backup: Equatable, Sendable {
     /// the mouse's present reports by profile
     public func restorePlan(on model: KnownModel, current: [Int: RawReports], profileInUse: Int) throws -> RestorePlan {
         // Models that share a model byte are told apart by name
-        let sharesID = model.isOlderUnit || model.candidates.count > 1
+        let sharesID = model.isVariant || model.candidates.count > 1
+        // What variants were called in backups saved before 0.2.4
+        let modelName = modelName.replacingOccurrences(of: " (older version)", with: "")
         guard modelID.map({ $0 == model.id && (!sharesID || modelName == model.displayName) })
             ?? (modelName == model.displayName)
         else { throw RestoreError.otherModel(modelName) }

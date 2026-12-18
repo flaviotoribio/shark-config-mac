@@ -19,7 +19,7 @@ public struct KnownModel: Equatable, Sendable {
     public let hasLighting: Bool
     /// What one step of the sleep timer is worth
     public let sleepStepSeconds: Int
-    /// Set on older units that carry another model's product ID and model byte: bytes 4 to 7
+    /// Set on variants, units that carry another model's product ID and model byte: bytes 4 to 7
     /// of their version report all hold this value
     public let versionMarker: UInt8?
 
@@ -36,11 +36,19 @@ public struct KnownModel: Equatable, Sendable {
     public var macroFormat: MacroFormat { MacroFormat.format(forSlot: slot) }
     public var displayName: String { "Attack Shark \(name)" }
     public var maximumDPI: Int { dpiEncoding.values.last ?? 0 }
-    public var isOlderUnit: Bool { versionMarker != nil }
+    public var isVariant: Bool { versionMarker != nil }
+    /// For a variant: the model its identifiers name
+    public var identifiesAs: KnownModel? {
+        isVariant ? KnownModel.all.first { $0.id == id && $0.wiredProductID == wiredProductID } : nil
+    }
+    /// A line for reports meant for debugging, saying a variant is not the model of that name in the table
+    public var variantNote: String? {
+        identifiesAs.map { "\(name) with the \($0.name)'s identifiers, handled as table slot \(slot)" }
+    }
 
-    /// Some older units acknowledge a settings report and ignore it unless a profiles report
+    /// Some variants acknowledge a settings report and ignore it unless a profiles report
     /// came right before it. The mouse's own profiles are sent back to it for that
-    public var needsWritePreamble: Bool { isOlderUnit }
+    public var needsWritePreamble: Bool { isVariant }
     /// Models from slot 7 on announce a rate change as positions in the rate lists; the earlier
     /// ones send the code stored in the polling report
     var pollingEventHoldsPositions: Bool { slot >= 7 }
@@ -56,10 +64,10 @@ public struct KnownModel: Equatable, Sendable {
     }
 
     /// The percentage for a battery level as the mouse reports it
-    /// The lighting mode a light-button event announces. Older units send it as it is, later
+    /// The lighting mode a light-button event announces. Variants send it as it is, later
     /// ones in the high half of the byte
     public func lightMode(fromEvent value: UInt8) -> Int {
-        Int(isOlderUnit ? value : value >> 4)
+        Int(isVariant ? value : value >> 4)
     }
 
     public func batteryPercent(level: UInt8) -> Int {
@@ -121,12 +129,11 @@ public struct KnownModel: Equatable, Sendable {
         KnownModel(0xea, 18, "V3",      0x215a, .table(350, tripled: true)),
     ]
 
-    /// Units sold before their model had identifiers of its own. They answer as an R1 and
-    /// otherwise work like the model in the same slot
+    /// Units that carry the R1's identifiers and otherwise work like the model in the same slot
     // swift-format-ignore
-    public static let olderUnits: [KnownModel] = [
-        KnownModel(0x10, 1, "X6 (older version)", 0xfa61, .linear(520), sensor: .plainWithMotionSync, tenths: true, lighting: true, marker: 0x81),
-        KnownModel(0x10, 2, "X3 (older version)", 0xfa61, .linear(520), sensor: .separate, liftOff: oneOrTwoMillimeters, tenths: true, marker: 0x80, returnsButtons: true),
+    public static let variants: [KnownModel] = [
+        KnownModel(0x10, 1, "X6", 0xfa61, .linear(520), sensor: .plainWithMotionSync, tenths: true, lighting: true, marker: 0x81),
+        KnownModel(0x10, 2, "X3", 0xfa61, .linear(520), sensor: .separate, liftOff: oneOrTwoMillimeters, tenths: true, marker: 0x80, returnsButtons: true),
     ]
 
     /// For a write that is read back: tells whether two reports hold the same settings even
@@ -149,19 +156,19 @@ public struct KnownModel: Equatable, Sendable {
     }
 
     /// Every model a mouse with this model's identifiers can be: the model itself, then the
-    /// older units that carry them
+    /// variants that carry them
     public var candidates: [KnownModel] {
-        guard !isOlderUnit else { return [self] }
-        return [self] + KnownModel.olderUnits.filter { $0.id == id }
+        guard !isVariant else { return [self] }
+        return [self] + KnownModel.variants.filter { $0.id == id }
     }
 
-    /// The older unit the version report reveals, or this model
+    /// The variant the version report reveals, or this model
     public func refined(byVersionReport report: [UInt8]) -> KnownModel {
         guard report.count >= 8 else { return self }
-        let older = candidates.first { unit in
-            unit.isOlderUnit && report[4..<8].allSatisfy { $0 == unit.versionMarker }
+        let variant = candidates.first { unit in
+            unit.isVariant && report[4..<8].allSatisfy { $0 == unit.versionMarker }
         }
-        return older ?? self
+        return variant ?? self
     }
 
     /// The model a version report names, or nil when it fits none of the models sharing these

@@ -75,11 +75,11 @@ final class ReadSpecTests: XCTestCase {
             0x00, 0xff, 0xff, 0xff, 0x00, 0x00, 0xff, 0xff, 0xff, 0x00, 0xff, 0xff, 0x40, 0x00, 0xff, 0xff,
             0xff, 0x01, 0x0e, 0x74, 0x00, 0x00, 0x00, 0x00,
         ]
-        let olderX6 = KnownModel.olderUnits[0]
+        let variantX6 = KnownModel.variants[0]
 
         let isPlausible = ReadSpec.dpi.isPlausible(read, throughDongle: true)
         let isPlausibleByCable = ReadSpec.dpi.isPlausible(read)
-        let settings = DPISettings(report: read, encoding: olderX6.dpiEncoding)
+        let settings = DPISettings(report: read, encoding: variantX6.dpiEncoding)
 
         XCTAssertTrue(isPlausible)
         XCTAssertFalse(isPlausibleByCable)

@@ -57,7 +57,7 @@ final class MouseModel: ObservableObject {
     private let monitor = MouseMonitor()
     private var mouse: MouseConnection?
     private var readNumber = 0
-    /// The model the mouse's identifiers name; an older unit carries another model's
+    /// The model the mouse's identifiers name; a variant carries another model's
     private var baseModel: KnownModel?
     /// The user's answer where the mouse could not say which model it is
     private var chosenModel: KnownModel?
@@ -501,6 +501,9 @@ final class MouseModel: ObservableObject {
         var lines = ["\(About.appName) \(ReleaseVersion.current), macOS \(ProcessInfo.processInfo.operatingSystemVersionString)"]
         if let simulation { lines.append("Simulated mouse: \(simulation.title)") }
         lines.append("Model: \(modelName)" + ((knownModel?.id ?? unknownModelID).map { String(format: ", id 0x%02x", $0) } ?? ""))
+        if let note = knownModel?.variantNote {
+            lines.append("Variant: \(note), \(chosenModel == nil ? "recognized from its reports" : "chosen by the user")")
+        }
         lines.append("Connection: \(mouse == nil ? "none" : isWired ? "USB cable" : "2.4G dongle"), state: \(phase)")
         lines.append("Firmware: \(firmware?.text ?? "unknown")")
         if let battery { lines.append(String(format: "Battery: %d%%, status 0x%02x", battery.percent, battery.status)) }

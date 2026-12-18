@@ -35,15 +35,15 @@ final class KnownModelTests: XCTestCase {
         XCTAssertNil(byProduct)
     }
 
-    func testVersionReportRevealsAnOlderUnitBehindTheR1Identifiers() {
+    func testVersionReportRevealsAVariantBehindTheR1Identifiers() {
         let r1 = model(slot: 3)
-        let olderX6: [UInt8] = [0x0b, 0x08, 0x01, 0x02, 0x81, 0x81, 0x81, 0x81]
-        let olderX3: [UInt8] = [0x0b, 0x08, 0x01, 0x02, 0x80, 0x80, 0x80, 0x80]
+        let variantX6: [UInt8] = [0x0b, 0x08, 0x01, 0x02, 0x81, 0x81, 0x81, 0x81]
+        let variantX3: [UInt8] = [0x0b, 0x08, 0x01, 0x02, 0x80, 0x80, 0x80, 0x80]
         let realR1: [UInt8] = [0x0b, 0x08, 0x01, 0x07, 0x00, 0x00, 0x00, 0x00]
 
-        let names = [olderX6, olderX3, realR1].map { r1.refined(byVersionReport: $0).name }
+        let names = [variantX6, variantX3, realR1].map { r1.refined(byVersionReport: $0).name }
 
-        XCTAssertEqual(names, ["X6 (older version)", "X3 (older version)", "R1"])
+        XCTAssertEqual(names, ["X6", "X3", "R1"])
     }
 
     func testVersionReportThatFitsNoModelLeavesTheChoiceOpen() {
@@ -62,19 +62,19 @@ final class KnownModelTests: XCTestCase {
 
     func testButtonReportNamesEachModelSharingTheR1Identifiers() {
         let r1 = model(slot: 3)
-        let (olderX6, olderX3) = (KnownModel.olderUnits[0], KnownModel.olderUnits[1])
+        let (variantX6, variantX3) = (KnownModel.variants[0], KnownModel.variants[1])
         let capturedR1 = Sample.reports[.buttons]!
         let capturedX3 = Captured.x3WithR1Identifiers[.buttons]!
-        var reassignedX6 = olderX6.buttonLayout.defaultReport
+        var reassignedX6 = variantX6.buttonLayout.defaultReport
         reassignedX6[3 + 4 * 3] = ButtonFunction.forward.binding.action
         var unfamiliar = capturedR1
         unfamiliar[3 + 16 * 3] = 0x02
 
-        let recognized = [capturedR1, capturedX3, olderX6.buttonLayout.defaultReport, reassignedX6, unfamiliar].map {
+        let recognized = [capturedR1, capturedX3, variantX6.buttonLayout.defaultReport, reassignedX6, unfamiliar].map {
             r1.recognized(byButtonReport: $0)
         }
 
-        XCTAssertEqual(recognized, [r1, olderX3, olderX6, olderX6, nil])
+        XCTAssertEqual(recognized, [r1, variantX3, variantX6, variantX6, nil])
     }
 
     func testModelWithItsOwnIdentifiersIsRecognizedWhateverItsVersionReport() {
@@ -85,8 +85,8 @@ final class KnownModelTests: XCTestCase {
         XCTAssertEqual(recognized, x11)
     }
 
-    func testOlderUnitsWorkLikeTheModelInTheirSlot() {
-        for unit in KnownModel.olderUnits {
+    func testVariantsWorkLikeTheModelInTheirSlot() {
+        for unit in KnownModel.variants {
             let current = model(slot: unit.slot)
 
             let refinedAgain = unit.refined(byVersionReport: [])
@@ -99,12 +99,12 @@ final class KnownModelTests: XCTestCase {
         }
     }
 
-    func testOnlyTheOlderX3HasALiftOffSetting() {
-        let units = KnownModel.olderUnits
+    func testOnlyTheX3VariantHasALiftOffSetting() {
+        let units = KnownModel.variants
 
         let layouts = units.map(\.sensorLayout)
 
-        XCTAssertEqual(units.map(\.name), ["X6 (older version)", "X3 (older version)"])
+        XCTAssertEqual(units.map(\.name), ["X6", "X3"])
         XCTAssertEqual(layouts, [.plainWithMotionSync, .separate])
         XCTAssertEqual(units.map(\.liftOffDistances.count), [0, 2])
     }
@@ -138,9 +138,9 @@ final class KnownModelTests: XCTestCase {
 
     func testLightButtonEventIsReadTheWayEachUnitSendsIt() {
         let r1 = Captured.model
-        let olderX6 = KnownModel.olderUnits[0]
+        let variantX6 = KnownModel.variants[0]
 
-        let modes = [r1.lightMode(fromEvent: 0x60), olderX6.lightMode(fromEvent: 0x06)]
+        let modes = [r1.lightMode(fromEvent: 0x60), variantX6.lightMode(fromEvent: 0x06)]
 
         XCTAssertEqual(modes, [6, 6])
     }
@@ -157,8 +157,8 @@ final class KnownModelTests: XCTestCase {
         XCTAssertEqual(rewritten?[3], 0x21)
     }
 
-    func testOlderX3LightColorDefaultsToBlue() {
-        let units = KnownModel.olderUnits
+    func testX3VariantLightColorDefaultsToBlue() {
+        let units = KnownModel.variants
 
         let colors = units.map { FactoryDefaults.lighting(for: $0).color }
 
@@ -166,11 +166,11 @@ final class KnownModelTests: XCTestCase {
     }
 
     func testOnlyThreeModelsHaveALightingEffect() {
-        let models = KnownModel.all + KnownModel.olderUnits
+        let models = KnownModel.all + KnownModel.variants
 
         let lit = models.filter(\.hasLighting)
 
-        XCTAssertEqual(lit.map(\.name), ["X6", "R1", "X11", "X6 (older version)"])
+        XCTAssertEqual(lit.map(\.name), ["X6", "R1", "X11", "X6"])
     }
 
     func testOnlyTheR1SharesItsIdentifiers() {
@@ -179,11 +179,23 @@ final class KnownModelTests: XCTestCase {
         let shared = models.filter { $0.candidates.count > 1 }
 
         XCTAssertEqual(shared.map(\.name), ["R1"])
-        XCTAssertEqual(shared[0].candidates.map(\.name), ["R1", "X6 (older version)", "X3 (older version)"])
-        XCTAssertEqual(KnownModel.olderUnits.map(\.candidates.count), [1, 1])
+        XCTAssertEqual(shared[0].candidates.map(\.name), ["R1", "X6", "X3"])
+        XCTAssertEqual(KnownModel.variants.map(\.candidates.count), [1, 1])
     }
 
-    func testOtherModelsAreNeverTakenForAnOlderUnit() {
+    func testOnlyVariantsCarryANoteSayingWhatTheyIdentifyAs() {
+        let models = [Captured.model, KnownModel.variants[0], KnownModel.variants[1]]
+
+        let notes = models.map(\.variantNote)
+
+        XCTAssertEqual(notes, [
+            nil,
+            "X6 with the R1's identifiers, handled as table slot 1",
+            "X3 with the R1's identifiers, handled as table slot 2",
+        ])
+    }
+
+    func testOtherModelsAreNeverTakenForAVariant() {
         let marked: [UInt8] = [0x0b, 0x08, 0x01, 0x02, 0x81, 0x81, 0x81, 0x81]
 
         let changed = KnownModel.all.filter { $0.refined(byVersionReport: marked) != $0 }.map(\.slot)

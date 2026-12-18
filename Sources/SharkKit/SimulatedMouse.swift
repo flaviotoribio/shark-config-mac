@@ -14,7 +14,7 @@ public final class SimulatedMouse: MouseLink, @unchecked Sendable {
         /// What that status reply says
         public var acceptsWrites = true
         /// Whether a settings report only counts right after the report naming profile 1 of 1,
-        /// as on older units
+        /// as on variants
         public var needsPreamble = false
         public var isBehindDongle = false
         /// The reports whose first two requests go unanswered

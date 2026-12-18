@@ -80,7 +80,7 @@ final class SimulatedMouseTests: XCTestCase {
         XCTAssertEqual(raw[.buttons]?[2], 4)
     }
 
-    func testVersionReportTellsAnOlderUnitApart() {
+    func testVersionReportTellsAVariantApart() {
         let r1 = Captured.model
         let marked: [UInt8] = [0x0b, 0x08, 0x01, 0x02, 0x80, 0x80, 0x80, 0x80]
         let older = mouse(answers: SimulatedMouse.everyReport.subtracting([.buttons]), version: marked)
@@ -88,7 +88,7 @@ final class SimulatedMouseTests: XCTestCase {
 
         let models = [older, current].map { $0.connect().identify(r1)?.name }
 
-        XCTAssertEqual(models, ["X3 (older version)", "R1"])
+        XCTAssertEqual(models, ["X3", "R1"])
     }
 
     func testButtonsAndVersionReportNamingDifferentModelsLeaveTheChoiceOpen() {
@@ -153,16 +153,16 @@ final class SimulatedMouseTests: XCTestCase {
         guard case .notConfirmed = errors[1] as? MouseError else { return XCTFail("\(String(describing: errors[1]))") }
     }
 
-    func testOlderUnitIsNamedItsOneProfileBeforeEachChange() throws {
-        let olderX3 = KnownModel.olderUnits[1]
+    func testVariantIsNamedItsOneProfileBeforeEachChange() throws {
+        let variantX3 = KnownModel.variants[1]
         let simulated = mouse(answers: [.polling, .dpi]) { $0.needsPreamble = true }
         let connection = simulated.connect()
-        let report = try XCTUnwrap(FactoryDefaults.report(.dpi, for: olderX3))
+        let report = try XCTUnwrap(FactoryDefaults.report(.dpi, for: variantX3))
         let unprepared = thrownError { try connection.apply(report, as: .dpi) }
         DebugLog.shared.isEnabled = true
         defer { DebugLog.shared.isEnabled = false }
 
-        connection.prepare(for: olderX3)
+        connection.prepare(for: variantX3)
         let stored = try connection.apply(report, as: .dpi)
 
         XCTAssertNotNil(unprepared)
@@ -170,21 +170,21 @@ final class SimulatedMouseTests: XCTestCase {
         XCTAssertTrue(DebugLog.shared.text.contains("SET 0c 0a 01 fe 01 fe 00 00 00 00"))
     }
 
-    func testOnlyOlderUnitsAreSentThePreamble() {
-        let models = KnownModel.all + KnownModel.olderUnits
+    func testOnlyVariantsAreSentThePreamble() {
+        let models = KnownModel.all + KnownModel.variants
 
         let needing = models.filter(\.needsWritePreamble)
 
-        XCTAssertEqual(needing, KnownModel.olderUnits)
+        XCTAssertEqual(needing, KnownModel.variants)
     }
 
-    func testOlderUnitWithSeveralProfilesKeepsThem() throws {
-        let olderX3 = KnownModel.olderUnits[1]
+    func testVariantWithSeveralProfilesKeepsThem() throws {
+        let variantX3 = KnownModel.variants[1]
         let simulated = mouse(reports: Captured.x3WithR1Identifiers) { $0.needsPreamble = true }
         let connection = simulated.connect()
         _ = try connection.apply(ProfileSettings(current: 2, count: 5))
-        connection.prepare(for: olderX3)
-        _ = connection.readAll(for: olderX3, profile: 2)
+        connection.prepare(for: variantX3)
+        _ = connection.readAll(for: variantX3, profile: 2)
         var report = try XCTUnwrap(simulated.report(.dpi))
         report[2] = 2
         DebugLog.shared.isEnabled = true
@@ -229,7 +229,7 @@ final class SimulatedMouseTests: XCTestCase {
 
         let identified = simulated.connect().identify(simulated.model)
 
-        XCTAssertEqual(identified, KnownModel.olderUnits[1])
+        XCTAssertEqual(identified, KnownModel.variants[1])
     }
 
     func testR1WithTheNewerVersionReportIsStillAnR1() {
@@ -241,11 +241,11 @@ final class SimulatedMouseTests: XCTestCase {
     }
 
     func testCapturedX3ReadsWithItsFactorySettings() {
-        let olderX3 = KnownModel.olderUnits[1]
+        let variantX3 = KnownModel.variants[1]
         let simulated = mouse(version: Captured.x3WithR1Identifiers[.version]!, reports: Captured.x3WithR1Identifiers)
 
-        let raw = simulated.connect().readAll(for: olderX3)
-        let settings = MouseSettings(raw: raw, model: olderX3)
+        let raw = simulated.connect().readAll(for: variantX3)
+        let settings = MouseSettings(raw: raw, model: variantX3)
 
         XCTAssertEqual(settings.dpi?.stages.prefix(5).map(\.dpi), [800, 1600, 2400, 3200, 5000])
         XCTAssertEqual(settings.profiles, ProfileSettings(current: 1, count: 5))

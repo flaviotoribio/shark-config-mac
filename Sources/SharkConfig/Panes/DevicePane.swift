@@ -30,6 +30,7 @@ struct DevicePane: View {
         if let id = model.knownModel?.id ?? model.unknownModelID {
             rows.append(("Model ID", String(format: "0x%02x", id)))
         }
+        if let note = model.knownModel?.variantNote { rows.append(("Variant", note)) }
         rows.append(("Connection", model.isWired ? "USB cable" : "2.4G dongle"))
         rows.append(("Firmware", model.firmware?.text ?? "Unknown"))
         if let battery = model.battery {

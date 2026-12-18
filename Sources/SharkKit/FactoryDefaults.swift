@@ -42,7 +42,7 @@ public enum FactoryDefaults {
             mode: model.slot == rippleOffSlot ? 5 : 0,
             speed: 6,
             brightness: 8,
-            color: model.isOlderUnit && !model.hasLighting ? RGB(r: 0x00, g: 0x00, b: 0xff) : RGB(r: 0x00, g: 0xff, b: 0x00)
+            color: model.isVariant && !model.hasLighting ? RGB(r: 0x00, g: 0x00, b: 0xff) : RGB(r: 0x00, g: 0xff, b: 0x00)
         )
     }
 
@@ -74,10 +74,10 @@ public enum FactoryDefaults {
         return DPIDraft(stages: stages, stageCount: stageCount, activeStage: activeStage)
     }
 
-    /// The older units with a lift-off setting ship with ripple control and motion sync off
+    /// The variants with a lift-off setting ship with ripple control and motion sync off
     public static func sensor(for model: KnownModel) -> SensorOptions {
         let hasLiftOff = !model.liftOffDistances.isEmpty
-        let startsPlain = model.isOlderUnit && hasLiftOff
+        let startsPlain = model.isVariant && hasLiftOff
         return SensorOptions(
             angleSnap: false,
             rippleControl: model.slot != rippleOffSlot && !startsPlain,

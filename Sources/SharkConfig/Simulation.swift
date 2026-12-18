@@ -10,8 +10,8 @@ enum Simulation: String, CaseIterable, Identifiable {
     case noReplies = "no-replies"
     case rejectsWrites = "rejects-writes"
     case ignoresWrites = "ignores-writes"
-    case olderUnknown = "older-unknown"
-    case olderX6 = "older-x6"
+    case variantUnknown = "variant-unknown"
+    case variantX6 = "variant-x6"
     case dongle = "dongle"
     case x3Pro = "x3-pro"
 
@@ -26,8 +26,8 @@ enum Simulation: String, CaseIterable, Identifiable {
         case .noReplies: "G3 that answers no read and confirms nothing"
         case .rejectsWrites: "X11 that answers no read and rejects changes"
         case .ignoresWrites: "R1 that does not store changes"
-        case .olderUnknown: "Older X3 that hides its version"
-        case .olderX6: "Older X6"
+        case .variantUnknown: "X3 with the R1's identifiers and no version marker"
+        case .variantX6: "X6 with the R1's identifiers"
         case .dongle: "R1 through the dongle"
         case .x3Pro: "X3 Pro through the dongle"
         }
@@ -36,7 +36,7 @@ enum Simulation: String, CaseIterable, Identifiable {
     func makeMouse() -> SimulatedMouse {
         typealias Behavior = SimulatedMouse.Behavior
         func model(_ slot: Int) -> KnownModel { KnownModel.all.first { $0.slot == slot }! }
-        let olderX6Version: [UInt8] = [0x0b, 0x08, 0x01, 0x02, 0x81, 0x81, 0x81, 0x81]
+        let variantX6Version: [UInt8] = [0x0b, 0x08, 0x01, 0x02, 0x81, 0x81, 0x81, 0x81]
 
         switch self {
         case .healthy:
@@ -60,23 +60,23 @@ enum Simulation: String, CaseIterable, Identifiable {
             var behavior = Behavior(answers: SimulatedMouse.everyReport)
             behavior.storesWrites = false
             return SimulatedMouse(model: model(3), behavior: behavior, reports: Sample.reports)
-        case .olderUnknown:
-            // Wears the R1's identifiers but holds an older X3's settings
+        case .variantUnknown:
+            // Wears the R1's identifiers but holds an X3's settings
             var behavior = Behavior(answers: [.polling, .lighting, .dpi])
             behavior.needsPreamble = true
             return SimulatedMouse(
                 model: model(3),
                 behavior: behavior,
-                reports: Self.defaults(for: KnownModel.olderUnits[1])
+                reports: Self.defaults(for: KnownModel.variants[1])
             )
-        case .olderX6:
+        case .variantX6:
             var behavior = Behavior(answers: [.version, .polling, .lighting, .dpi])
             behavior.needsPreamble = true
             return SimulatedMouse(
                 model: model(3),
                 behavior: behavior,
-                versionReport: olderX6Version,
-                reports: Self.defaults(for: KnownModel.olderUnits[0])
+                versionReport: variantX6Version,
+                reports: Self.defaults(for: KnownModel.variants[0])
             )
         case .dongle:
             var behavior = Behavior(answers: SimulatedMouse.everyReport)
