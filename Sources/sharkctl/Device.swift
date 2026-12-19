@@ -1,7 +1,7 @@
 import Foundation
 import SharkKit
 
-/// The mouse or dongle found on USB, and what its status reports have told so far
+/// The mouse or dongle found on USB or, through the app, on Bluetooth, and what its status reports have told so far
 final class Device {
     /// Battery level and model, as the status reports bring them in
     private final class Status {
@@ -22,6 +22,8 @@ final class Device {
         try monitor.start()
         // Devices already plugged in are announced on the run loop
         spin(0.3)
+        // A mouse on Bluetooth is used before the dongle, which stays plugged in meanwhile
+        if monitor.connected.first?.isWired != true { AppBridge.attachMice(to: monitor) }
         guard let mouse = monitor.connected.first else { throw MouseError.notFound }
         self.mouse = mouse
     }
@@ -62,11 +64,11 @@ final class Device {
 }
 
 /// Runs the main run loop, which is where device and status callbacks arrive
-private func spin(_ seconds: TimeInterval) {
+func spin(_ seconds: TimeInterval) {
     RunLoop.main.run(until: Date().addingTimeInterval(seconds))
 }
 
-private func wait(upTo timeout: TimeInterval, until condition: () -> Bool) {
+func wait(upTo timeout: TimeInterval, until condition: () -> Bool) {
     let deadline = Date().addingTimeInterval(timeout)
     while !condition() && Date() < deadline { spin(0.2) }
 }

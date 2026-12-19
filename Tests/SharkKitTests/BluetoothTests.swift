@@ -84,6 +84,31 @@ final class BluetoothTests: XCTestCase {
         XCTAssertEqual(identities.map { $0?.model }, [nil, nil])
     }
 
+    func testBatteryServiceLevelIsOnlyTakenWithinRange() {
+        let levels: [Int?] = [64, 100, 101, nil]
+
+        let batteries = levels.map { Battery(serviceLevel: $0)?.percent }
+
+        XCTAssertEqual(batteries, [64, 100, nil, nil])
+    }
+
+    func testBluetoothDetailsAreListedAfterTheUsualRows() {
+        var extras = BluetoothDetails(identifier: "FD8CD346")
+        extras.pnpID = [0x02, 0x5e, 0x04, 0x40, 0x00, 0x00, 0x03]
+        extras.signalStrength = -52
+        extras.batteryLevel = 100
+        let details = DeviceDetails(productName: "R1mouse1", vendorID: 0x045e, productID: 0x40, transport: "Bluetooth", bluetooth: extras)
+
+        let rows = Dictionary(uniqueKeysWithValues: details.rows.map { ($0.label, $0.value) })
+
+        XCTAssertEqual(details.kind, "Bluetooth Device")
+        XCTAssertEqual(rows["Identifier"], "FD8CD346")
+        XCTAssertEqual(rows["PnP ID"], "02 5e 04 40 00 00 03")
+        XCTAssertEqual(rows["Signal Strength"], "-52 dBm")
+        XCTAssertEqual(rows["Battery Service"], "100%")
+        XCTAssertNil(rows["Services"])
+    }
+
     func testEveryModelHasItsOwnBluetoothProductID() {
         let ids = KnownModel.all.map(\.bluetoothProductID)
 

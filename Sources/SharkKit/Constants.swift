@@ -10,6 +10,13 @@ public enum MouseBluetooth {
     static let notifyCharacteristic = "FEE4"
     static let deviceInformationService = "180A"
     static let pnpIDCharacteristic = "2A50"
+    static let manufacturerCharacteristic = "2A29"
+    static let modelNumberCharacteristic = "2A24"
+    static let batteryService = "180F"
+    static let batteryLevelCharacteristic = "2A19"
+    /// The services whose characteristics are looked at. A mouse may also offer a firmware
+    /// update service, which is listed by name and never opened
+    static let openedServices = [settingsService, deviceInformationService, batteryService]
 }
 
 /// What every model has in common on USB

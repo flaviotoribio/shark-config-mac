@@ -133,6 +133,7 @@ public final class MouseConnection: @unchecked Sendable {
     let link: MouseLink
     public let productID: Int
     public let name: String
+    let connectedAt = Date()
     /// All traffic to one mouse goes through this queue, one request at a time
     private let queue: DispatchQueue
     private let verdictLock = NSLock()
@@ -648,6 +649,8 @@ public final class MouseMonitor {
     private var simulated: [MouseConnection] = []
     private let bluetooth = BluetoothWatcher()
     private var overBluetooth: [ObjectIdentifier: MouseConnection] = [:]
+    private var remote: [MouseConnection] = []
+    private var ledger = BridgeLedger()
 
     public init() {}
 
@@ -655,8 +658,9 @@ public final class MouseMonitor {
     /// since it stays plugged in while the mouse is on Bluetooth
     public var connected: [MouseConnection] {
         let order: [MouseTransport] = [.cable, .bluetooth, .dongle]
-        return (simulated + connections.values + overBluetooth.values).sorted {
-            order.firstIndex(of: $0.transport)! < order.firstIndex(of: $1.transport)!
+        // The name and the time of connection keep two mice of a kind in the same order
+        return (simulated + connections.values + overBluetooth.values + remote).sorted {
+            (order.firstIndex(of: $0.transport)!, $0.name, $0.connectedAt) < (order.firstIndex(of: $1.transport)!, $1.name, $1.connectedAt)
         }
     }
 
@@ -686,6 +690,45 @@ public final class MouseMonitor {
             }
         }
         bluetooth.start()
+    }
+
+    /// False while the look for mice on Bluetooth is not over, as when macOS is still asking
+    /// the user to allow Bluetooth
+    public var isBluetoothSettled: Bool { bluetooth.isSettled }
+
+    /// Answers the command-line tool for the mice on Bluetooth. It may send them only what
+    /// this app itself sends over Bluetooth
+    public func answer(_ request: BridgeRequest) -> BridgeReply {
+        let mice = connected.filter { $0.bridgeID != nil }
+        func link(_ id: String) -> MouseLink? { mice.first { $0.bridgeID == id }?.link }
+
+        switch request {
+        case .mice:
+            return .mice(mice.compactMap(BridgeMouse.init), isSettled: bluetooth.isSettled)
+        case .send(let mouse, let report):
+            guard let link = link(mouse), BluetoothFrame.isWritable(report) else { return .refused }
+            return .sent(link.setFeature(report))
+        case .query(let mouse, let request):
+            guard let link = link(mouse), BluetoothFrame.requests.contains(request) else { return .refused }
+            return .answer(link.query(request))
+        case .events(let mouse, let after):
+            return ledger.events(from: mouse, after: after)
+        }
+    }
+
+    /// Adds the mice an app holds on Bluetooth, each reached through `channel`
+    public func attach(remote mice: [BridgeMouse], through channel: @escaping BridgeChannel, timeScale: Double = 1) {
+        for mouse in mice {
+            let link = RemoteLink(mouse: mouse, channel: channel, timeScale: timeScale)
+            let connection = MouseConnection(link: link)
+            link.onInput = { [weak self, weak connection] data in
+                guard let self, let connection else { return }
+                self.deliver(data, from: connection)
+            }
+            remote.append(connection)
+            onConnect?(connection)
+            link.startCollecting()
+        }
     }
 
     /// Plugs in a simulated mouse, which then behaves like one found by `start`
@@ -780,6 +823,7 @@ public final class MouseMonitor {
 
     private func deliver(_ data: [UInt8], from connection: MouseConnection) {
         connection.logInput(data)
+        if let id = connection.bridgeID { ledger.record(data, from: id) }
         guard let model = MouseEvent.modelID(data: data), let event = MouseEvent(data: data) else { return }
         connection.record(event)
         onEvent?(connection, model, event)

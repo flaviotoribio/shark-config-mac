@@ -63,6 +63,19 @@ struct ContentView: View {
                 .navigationSubtitle(subtitle)
                 .toolbar {
                     ToolbarItemGroup {
+                        if model.mice.count > 1, let selected = model.selectedMouse {
+                            Menu {
+                                Picker("Mouse", selection: Binding(get: { selected }, set: { model.select(mouse: $0) })) {
+                                    ForEach(model.mice) { Text($0.title).tag($0.id) }
+                                }
+                                .pickerStyle(.inline)
+                                .labelsHidden()
+                            } label: {
+                                Text(verbatim: "\(Self.titlePadding)\(model.mice.first { $0.id == selected }?.title ?? "Mouse")\(Self.titlePadding)")
+                            }
+                            .help("More than one mouse is connected; this is the one shown")
+                        }
+
                         if let profiles = model.settings?.profiles, !model.isDemo {
                             Menu {
                                 Picker(

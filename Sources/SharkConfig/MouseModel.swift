@@ -32,6 +32,39 @@ final class MouseModel: ObservableObject {
     @Published private(set) var battery: Battery?
     /// Set when a mouse on its cable has gone a while without reporting its battery
     @Published private(set) var isBatterySilent = false
+    /// Set when the level shown comes from the Bluetooth battery service, not from the mouse's own reports
+    @Published private(set) var isBatteryFromService = false
+    /// The mice to choose from, for when more than one is connected
+    @Published private(set) var mice: [MouseChoice] = []
+    @Published private(set) var selectedMouse: MouseChoice.ID?
+    /// The mouse the user picked, kept while it stays connected
+    private var preferredMouse: MouseChoice.ID?
+    /// Dongles that have passed on something from a mouse. A dongle stays plugged in while its
+    /// mouse is on Bluetooth or its cable, and is then not offered
+    private var heardFrom: Set<ObjectIdentifier> = []
+
+    struct MouseChoice: Identifiable, Equatable {
+        let id: ObjectIdentifier
+        let title: String
+    }
+
+    private let bridge = BridgeHost()
+    private var toolChange: Task<Void, Never>?
+
+    /// The tool sends a few reports in a row; the window reads the mouse again once it is done
+    private func refreshAfterToolChange() {
+        toolChange?.cancel()
+        toolChange = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(1))
+            guard !Task.isCancelled, let self, self.transport == .bluetooth, self.canRefresh else { return }
+            self.refresh()
+        }
+    }
+
+    func select(mouse id: MouseChoice.ID) {
+        preferredMouse = id
+        pickMouse()
+    }
     @Published private(set) var deviceName = ""
     @Published private(set) var transport = MouseTransport.cable
     var isWired: Bool { transport == .cable }
@@ -111,9 +144,9 @@ final class MouseModel: ObservableObject {
         monitor.detachSimulated()
         self.simulation = simulation
         simulatedMouseIsAsleep = false
-        let mouse = simulation.makeMouse()
-        simulatedMouse = mouse
-        monitor.attach(mouse)
+        let mice = simulation.makeMice()
+        simulatedMouse = mice.first
+        mice.forEach(monitor.attach)
     }
 
     func setSimulatedMouseAsleep(_ isAsleep: Bool) {
@@ -137,7 +170,11 @@ final class MouseModel: ObservableObject {
         monitor.onConnect = { [weak self] _ in MainActor.assumeIsolated { self?.pickMouse() } }
         monitor.onDisconnect = { [weak self] _ in MainActor.assumeIsolated { self?.pickMouse() } }
         monitor.onEvent = { [weak self] connection, modelID, event in
-            MainActor.assumeIsolated { self?.handle(event, modelID: modelID, from: connection) }
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                if self.heardFrom.insert(ObjectIdentifier(connection)).inserted { self.pickMouse() }
+                self.handle(event, modelID: modelID, from: connection)
+            }
         }
         if let simulation {
             simulate(simulation)
@@ -146,24 +183,31 @@ final class MouseModel: ObservableObject {
         do {
             try monitor.start()
             monitor.startBluetooth()
+            bridge.start(answering: monitor) { [weak self] in self?.refreshAfterToolChange() }
         } catch {
             phase = .failed(error.localizedDescription)
         }
     }
 
-    /// Uses the wired mouse if there is one, otherwise the dongle
+    /// Uses the mouse the user picked; else one on its cable, then one on Bluetooth, then the dongle
     private func pickMouse() {
-        let best = monitor.connected.first
-        otherDevices = monitor.connected.dropFirst().map(\.details)
+        let connected = monitor.connected
+        heardFrom.formIntersection(connected.map(ObjectIdentifier.init))
+        let offered = connected.filter { $0.transport != .dongle || heardFrom.contains(ObjectIdentifier($0)) }
+        let best = offered.first { ObjectIdentifier($0) == preferredMouse } ?? offered.first ?? connected.first
+        mice = Self.choices(among: offered)
+        selectedMouse = best.map(ObjectIdentifier.init)
+        otherDevices = connected.filter { $0 !== best }.map(\.details)
         guard best !== mouse else { return }
         mouse = best
         battery = nil
         isBatterySilent = false
-        if let best, best.isWired {
+        isBatteryFromService = false
+        if let best, best.transport != .dongle {
             Task { [weak self] in
                 try? await Task.sleep(for: .seconds(15))
                 guard let self, self.mouse === best, self.battery == nil else { return }
-                self.isBatterySilent = true
+                self.showBatteryWithoutReports(of: best)
             }
         }
         unknownModelID = nil
@@ -185,6 +229,28 @@ final class MouseModel: ObservableObject {
         } else {
             // Nothing is sent to the dongle until the mouse behind it says what it is
             phase = .waitingForMouse
+        }
+    }
+
+    /// A mouse that says nothing of its battery may still give a level through the Bluetooth
+    /// battery service. By cable there is nothing else to ask
+    private func showBatteryWithoutReports(of mouse: MouseConnection) {
+        if let level = Battery(serviceLevel: mouse.details.bluetooth?.batteryLevel) {
+            battery = level
+            isBatteryFromService = true
+        } else {
+            isBatterySilent = mouse.isWired
+        }
+    }
+
+    private static func choices(among connections: [MouseConnection]) -> [MouseChoice] {
+        var seen: [String: Int] = [:]
+        return connections.map { connection in
+            let name = connection.modelFromProductID?.displayName ?? "Mouse"
+            let title = "\(name) (\(connection.transport.name))"
+            seen[title, default: 0] += 1
+            let count = seen[title]!
+            return MouseChoice(id: ObjectIdentifier(connection), title: count > 1 ? "\(title) \(count)" : title)
         }
     }
 
@@ -438,6 +504,8 @@ final class MouseModel: ObservableObject {
         DebugLog.shared.note(
             "app: read as \(model.displayName): returned \(raw.keys.map(\.rawValue).sorted()), defaults for \(assumed.map(\.rawValue).sorted())"
         )
+        // Some Bluetooth details arrive after the mouse is found
+        if transport == .bluetooth { deviceDetails = mouse?.details }
         self.assumed = assumed
         self.raw = completed
         settings = MouseSettings(raw: completed, model: model)
@@ -458,6 +526,7 @@ final class MouseModel: ObservableObject {
         case .battery(let reported):
             let new = reported.connected(byCable: isWired)
             if new != battery { battery = new }
+            isBatteryFromService = false
         case .dpiStage(let stage):
             // The DPI button was pressed. The editor follows it, over a stage picked there
             // and not applied yet: the press is the later choice, and is already in effect
@@ -517,8 +586,9 @@ final class MouseModel: ObservableObject {
         for spec in ReadSpec.all {
             if let report = raw?[spec.key], !assumed.contains(spec.key) { lines.append("\(spec.key.rawValue): \(hexString(report))") }
         }
-        let interfaces = simulation == nil ? DeviceDetails.interfaces() : [deviceDetails].compactMap { $0 }
-        lines.append("HID interfaces from this vendor: \(interfaces.count)")
+        let shown = [mouse?.details ?? deviceDetails].compactMap { $0 }
+        let interfaces = simulation != nil ? shown : DeviceDetails.interfaces() + shown.filter { $0.bluetooth != nil }
+        lines.append("Interfaces from this vendor: \(interfaces.count)")
         for details in interfaces {
             lines.append("")
             lines += details.rows.map { "  \($0.label): \($0.value)" }

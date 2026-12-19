@@ -2,6 +2,13 @@ import AppKit
 import SwiftUI
 
 @main
+enum Launch {
+    static func main() {
+        if CommandLine.arguments.contains(BridgeHost.helperArgument) { BridgeHost.runHelper() }
+        SharkConfigApp.main()
+    }
+}
+
 struct SharkConfigApp: App {
     @StateObject private var model = MouseModel()
     @StateObject private var acceleration = PointerAcceleration()
@@ -92,6 +99,15 @@ struct SharkConfigApp: App {
                         )
                         .keyboardShortcut(KeyEquivalent(Character(String(number))))
                         .disabled(!model.canWrite)
+                    }
+                }
+                if model.mice.count > 1 {
+                    Divider()
+                    ForEach(model.mice) { mouse in
+                        Toggle(
+                            mouse.title,
+                            isOn: Binding(get: { model.selectedMouse == mouse.id }, set: { _ in model.select(mouse: mouse.id) })
+                        )
                     }
                 }
             }

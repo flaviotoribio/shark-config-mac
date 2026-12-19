@@ -54,7 +54,9 @@ struct OverviewPane: View {
         } header: {
             Text("Battery")
         } footer: {
-            if model.knownModel?.batteryInTenths == true {
+            if model.isBatteryFromService {
+                Text("This level comes from the Bluetooth battery service. The mouse has not reported one itself.")
+            } else if model.knownModel?.batteryInTenths == true {
                 Text("This mouse reports its battery level in steps of 10%.")
             }
         }

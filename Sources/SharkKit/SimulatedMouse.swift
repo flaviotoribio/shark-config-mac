@@ -97,6 +97,8 @@ public final class SimulatedMouse: MouseLink, @unchecked Sendable {
         lock.withLock { stored[profile]?[key] }
     }
 
+    private let identifier = UUID().uuidString
+
     public var details: DeviceDetails {
         DeviceDetails(
             productName: name,
@@ -105,7 +107,8 @@ public final class SimulatedMouse: MouseLink, @unchecked Sendable {
             productID: productID,
             transport: transport == .bluetooth ? "Bluetooth" : "USB",
             usagePage: MouseUSB.configUsagePage,
-            usage: MouseUSB.configUsage
+            usage: MouseUSB.configUsage,
+            bluetooth: transport == .bluetooth ? BluetoothDetails(identifier: identifier) : nil
         )
     }
 

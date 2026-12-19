@@ -11,12 +11,12 @@ struct DevicePane: View {
             ForEach(mouseRows, id: \.label) { DetailRow(label: $0.label, value: $0.value) }
         }
         if let details = model.deviceDetails {
-            Section(details.isDongle ? "2.4G Dongle" : "USB Device") {
+            Section(details.kind) {
                 ForEach(details.rows, id: \.label) { DetailRow(label: $0.label, value: $0.value) }
             }
         }
         ForEach(Array(model.otherDevices.enumerated()), id: \.offset) { _, details in
-            Section("Also Connected: \(details.isDongle ? "2.4G Dongle" : "USB Device")") {
+            Section("Also Connected: \(details.kind)") {
                 ForEach(details.rows, id: \.label) { DetailRow(label: $0.label, value: $0.value) }
             }
         }
@@ -41,8 +41,8 @@ struct DevicePane: View {
 
     private func copy() {
         var sections = [("Mouse", mouseRows)]
-        if let details = model.deviceDetails { sections.append((details.isDongle ? "2.4G Dongle" : "USB Device", details.rows)) }
-        for details in model.otherDevices { sections.append(("Also Connected", details.rows)) }
+        if let details = model.deviceDetails { sections.append((details.kind, details.rows)) }
+        for details in model.otherDevices { sections.append(("Also Connected: \(details.kind)", details.rows)) }
         let text = sections.map { title, rows in
             ([title] + rows.map { "\($0.label): \($0.value)" }).joined(separator: "\n")
         }

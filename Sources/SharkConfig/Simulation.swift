@@ -14,6 +14,7 @@ enum Simulation: String, CaseIterable, Identifiable {
     case variantX6 = "variant-x6"
     case dongle = "dongle"
     case bluetooth = "bluetooth"
+    case severalMice = "several-mice"
     case x3Pro = "x3-pro"
 
     var id: String { rawValue }
@@ -31,11 +32,21 @@ enum Simulation: String, CaseIterable, Identifiable {
         case .variantX6: "X6 with the R1's identifiers"
         case .dongle: "R1 through the dongle"
         case .bluetooth: "R1 over Bluetooth"
+        case .severalMice: "Two R1 by cable, an X11 over Bluetooth and an R1 through the dongle"
         case .x3Pro: "X3 Pro through the dongle"
         }
     }
 
-    func makeMouse() -> SimulatedMouse {
+    /// The mice a case plugs in; all but one case have a single mouse
+    func makeMice() -> [SimulatedMouse] {
+        guard self == .severalMice else { return [makeMouse()] }
+        var onBluetooth = SimulatedMouse.Behavior()
+        onBluetooth.isOnBluetooth = true
+        let x11 = KnownModel.all.first { $0.slot == 4 }!
+        return [Simulation.healthy.makeMouse(), Simulation.healthy.makeMouse(), SimulatedMouse(model: x11, behavior: onBluetooth), Simulation.dongle.makeMouse()]
+    }
+
+    private func makeMouse() -> SimulatedMouse {
         typealias Behavior = SimulatedMouse.Behavior
         func model(_ slot: Int) -> KnownModel { KnownModel.all.first { $0.slot == slot }! }
         let variantX6Version: [UInt8] = [0x0b, 0x08, 0x01, 0x02, 0x81, 0x81, 0x81, 0x81]
@@ -84,6 +95,8 @@ enum Simulation: String, CaseIterable, Identifiable {
             var behavior = Behavior(answers: SimulatedMouse.everyReport)
             behavior.isBehindDongle = true
             return SimulatedMouse(model: model(3), behavior: behavior, reports: Sample.reports)
+        case .severalMice:
+            return Simulation.healthy.makeMouse()
         case .bluetooth:
             var behavior = Behavior(answers: SimulatedMouse.everyReport)
             behavior.isOnBluetooth = true

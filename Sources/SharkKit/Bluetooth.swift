@@ -6,6 +6,14 @@ enum BluetoothFrame {
     static let versionRequest: [UInt8] = [0xa1, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]
     /// Answered with the settings of the profile in use, in one block
     static let settingsRequest: [UInt8] = [0xa0, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]
+    /// Whether a report is one this app sends over Bluetooth, whole
+    static func isWritable(_ report: [UInt8]) -> Bool {
+        writableReports.contains { key in
+            let spec = ReadSpec.spec(for: key)
+            return report.first == spec.id && report.count == spec.length
+        }
+    }
+
     static let requests = [versionRequest, settingsRequest]
 
     /// The polling rate is never set over Bluetooth. Nothing is known to return the profiles

@@ -19,6 +19,7 @@ final class BluetoothLink: NSObject, MouseLink, CBPeripheralDelegate {
     private let queue: DispatchQueue
     private let state = NSCondition()
     private var identity: BluetoothIdentity?
+    private var extras: BluetoothDetails
     private var writeCharacteristic: CBCharacteristic?
     private var isSubscribed = false
     private var isReady = false
@@ -32,23 +33,29 @@ final class BluetoothLink: NSObject, MouseLink, CBPeripheralDelegate {
     init(peripheral: CBPeripheral, queue: DispatchQueue) {
         self.peripheral = peripheral
         self.queue = queue
+        extras = BluetoothDetails(identifier: peripheral.identifier.uuidString)
         super.init()
         peripheral.delegate = self
     }
 
     var details: DeviceDetails {
-        DeviceDetails(
-            productName: name,
-            vendorID: identity?.vendorID ?? MouseBluetooth.vendorID,
-            productID: productID,
-            deviceRelease: identity?.release,
-            transport: "Bluetooth"
-        )
+        state.withLock {
+            DeviceDetails(
+                productName: name,
+                manufacturer: manufacturer,
+                vendorID: identity?.vendorID ?? MouseBluetooth.vendorID,
+                productID: productID,
+                deviceRelease: identity?.release,
+                transport: "Bluetooth",
+                bluetooth: extras
+            )
+        }
     }
 
-    /// Looks only at the settings service and at what the device says it is
+    private var manufacturer: String?
+
     func discover() {
-        peripheral.discoverServices([CBUUID(string: MouseBluetooth.settingsService), CBUUID(string: MouseBluetooth.deviceInformationService)])
+        peripheral.discoverServices(nil)
     }
 
     func setFeature(_ report: [UInt8]) -> IOReturn {
@@ -91,6 +98,8 @@ final class BluetoothLink: NSObject, MouseLink, CBPeripheralDelegate {
         guard !isReady, let identity, writeCharacteristic != nil, isSubscribed else { return }
         productID = identity.productID
         isReady = true
+        state.withLock { extras.largestWrite = peripheral.maximumWriteValueLength(for: .withResponse) }
+        peripheral.readRSSI()
         onReady?()
     }
 
@@ -102,18 +111,41 @@ final class BluetoothLink: NSObject, MouseLink, CBPeripheralDelegate {
             onRejected?()
             return
         }
-        for service in services {
-            let wanted = service.uuid == CBUUID(string: MouseBluetooth.settingsService)
-                ? [MouseBluetooth.writeCharacteristic, MouseBluetooth.notifyCharacteristic]
-                : [MouseBluetooth.pnpIDCharacteristic]
-            peripheral.discoverCharacteristics(wanted.map { CBUUID(string: $0) }, for: service)
+        state.withLock { extras.services = services.map(\.uuid.uuidString) }
+        let opened = MouseBluetooth.openedServices.map { CBUUID(string: $0) }
+        for service in services where opened.contains(service.uuid) {
+            peripheral.discoverCharacteristics(nil, for: service)
+        }
+    }
+
+    func peripheral(_ peripheral: CBPeripheral, didReadRSSI RSSI: NSNumber, error: Error?) {
+        if error == nil { state.withLock { extras.signalStrength = RSSI.intValue } }
+    }
+
+    private func list(_ service: CBService) {
+        let characteristics = (service.characteristics ?? []).map { characteristic in
+            let properties: [(CBCharacteristicProperties, String)] = [
+                (.read, "read"), (.write, "write"), (.writeWithoutResponse, "write without response"),
+                (.notify, "notify"), (.indicate, "indicate"),
+            ]
+            let allowed = properties.filter { characteristic.properties.contains($0.0) }.map(\.1)
+            return "\(characteristic.uuid.uuidString) (\(allowed.joined(separator: ", ")))"
+        }
+        let line = "\(service.uuid.uuidString): \(characteristics.joined(separator: ", "))"
+        state.withLock {
+            if let index = extras.services.firstIndex(of: service.uuid.uuidString) { extras.services[index] = line }
         }
     }
 
     func peripheral(_ peripheral: CBPeripheral, didDiscoverCharacteristicsFor service: CBService, error: Error?) {
+        list(service)
+        let readOnce = [
+            MouseBluetooth.pnpIDCharacteristic, MouseBluetooth.manufacturerCharacteristic,
+            MouseBluetooth.modelNumberCharacteristic, MouseBluetooth.batteryLevelCharacteristic,
+        ].map { CBUUID(string: $0) }
         for characteristic in service.characteristics ?? [] {
             switch characteristic.uuid {
-            case CBUUID(string: MouseBluetooth.pnpIDCharacteristic):
+            case _ where readOnce.contains(characteristic.uuid):
                 peripheral.readValue(for: characteristic)
             case CBUUID(string: MouseBluetooth.notifyCharacteristic):
                 peripheral.setNotifyValue(true, for: characteristic)
@@ -140,14 +172,29 @@ final class BluetoothLink: NSObject, MouseLink, CBPeripheralDelegate {
 
     func peripheral(_ peripheral: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic, error: Error?) {
         let bytes = [UInt8](characteristic.value ?? Data())
-        if characteristic.uuid == CBUUID(string: MouseBluetooth.pnpIDCharacteristic) {
+        switch characteristic.uuid {
+        case CBUUID(string: MouseBluetooth.pnpIDCharacteristic):
             guard let identity = BluetoothIdentity(pnpID: bytes), identity.model != nil else {
                 onRejected?()
                 return
             }
-            self.identity = identity
+            state.withLock {
+                self.identity = identity
+                extras.pnpID = bytes
+            }
             checkReady()
             return
+        case CBUUID(string: MouseBluetooth.manufacturerCharacteristic):
+            state.withLock { manufacturer = String(bytes: bytes, encoding: .utf8) }
+            return
+        case CBUUID(string: MouseBluetooth.modelNumberCharacteristic):
+            state.withLock { extras.modelNumber = String(bytes: bytes, encoding: .utf8) }
+            return
+        case CBUUID(string: MouseBluetooth.batteryLevelCharacteristic):
+            state.withLock { extras.batteryLevel = bytes.first.map(Int.init) }
+            return
+        default:
+            break
         }
         let isAnswer = state.withLock {
             guard let awaitedAnswer, bytes.first == awaitedAnswer else { return false }
@@ -174,7 +221,22 @@ final class BluetoothWatcher: NSObject, CBCentralManagerDelegate {
     /// Connected devices that turned out not to be one of these mice
     private var rejected: Set<UUID> = []
 
+    private var hasLooked = false
+
+    /// False while a look for connected mice is still to come or one of them is being attached
+    var isSettled: Bool {
+        queue.sync {
+            guard let central else { return true }
+            switch central.state {
+            case .unknown, .resetting: return false
+            case .poweredOn: return hasLooked && links.keys.allSatisfy(ready.contains)
+            default: return true
+            }
+        }
+    }
+
     private static let lookInterval: TimeInterval = 3
+    private static let attachTimeout: TimeInterval = 5
 
     /// macOS asks the user to allow Bluetooth the first time
     func start() {
@@ -200,6 +262,7 @@ final class BluetoothWatcher: NSObject, CBCentralManagerDelegate {
         guard let central else { return }
         let connected = central.retrieveConnectedPeripherals(withServices: [CBUUID(string: MouseBluetooth.settingsService)])
         rejected.formIntersection(connected.map(\.identifier))
+        defer { hasLooked = true }
         for peripheral in connected where links[peripheral.identifier] == nil && !rejected.contains(peripheral.identifier) {
             let id = peripheral.identifier
             let link = BluetoothLink(peripheral: peripheral, queue: queue)
@@ -218,6 +281,11 @@ final class BluetoothWatcher: NSObject, CBCentralManagerDelegate {
             }
             links[id] = link
             central.connect(peripheral)
+            // A mouse that left before it was attached must not be picked up later, wherever it turns up
+            queue.asyncAfter(deadline: .now() + Self.attachTimeout) { [weak self] in
+                guard let self, self.links[id] === link, !self.ready.contains(id) else { return }
+                self.drop(id)
+            }
         }
     }
 

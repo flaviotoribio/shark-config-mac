@@ -2,8 +2,23 @@ import Foundation
 import IOKit
 import IOKit.hid
 
+/// What a mouse connected over Bluetooth says about itself, for diagnostics
+public struct BluetoothDetails: Equatable, Sendable, Codable {
+    /// The identifier macOS gives the device on this Mac
+    public var identifier: String
+    public var pnpID: [UInt8] = []
+    public var modelNumber: String?
+    /// In dBm, as measured when the mouse was found
+    public var signalStrength: Int?
+    public var largestWrite: Int?
+    /// Every service found; the ones this app looks into list their characteristics
+    public var services: [String] = []
+    /// From the standard battery service, read once when the mouse was found
+    public var batteryLevel: Int?
+}
+
 /// What macOS reports about a device, for diagnostics
-public struct DeviceDetails: Equatable, Sendable {
+public struct DeviceDetails: Equatable, Sendable, Codable {
     public var productName: String?
     public var manufacturer: String?
     public var serialNumber: String?
@@ -22,8 +37,10 @@ public struct DeviceDetails: Equatable, Sendable {
     public var registryPath: String?
     /// The HID report descriptor of this interface, for the debug log
     public var reportDescriptor: [UInt8]?
+    public var bluetooth: BluetoothDetails?
 
     public var isDongle: Bool { productID == MouseUSB.dongleProductID }
+    public var kind: String { bluetooth != nil ? "Bluetooth Device" : isDongle ? "2.4G Dongle" : "USB Device" }
 
     public init(
         productName: String? = nil,
@@ -41,8 +58,10 @@ public struct DeviceDetails: Equatable, Sendable {
         maxFeatureReportSize: Int? = nil,
         registryEntryID: UInt64? = nil,
         registryPath: String? = nil,
-        reportDescriptor: [UInt8]? = nil
+        reportDescriptor: [UInt8]? = nil,
+        bluetooth: BluetoothDetails? = nil
     ) {
+        self.bluetooth = bluetooth
         self.reportDescriptor = reportDescriptor
         self.productName = productName
         self.manufacturer = manufacturer
@@ -124,6 +143,15 @@ public struct DeviceDetails: Equatable, Sendable {
         }
         add("Registry ID", registryEntryID.map { String(format: "0x%llx", $0) })
         add("Registry Path", registryPath)
+        if let bluetooth {
+            add("Identifier", bluetooth.identifier)
+            add("PnP ID", bluetooth.pnpID.isEmpty ? nil : hexString(bluetooth.pnpID))
+            add("Model Number", bluetooth.modelNumber)
+            add("Signal Strength", bluetooth.signalStrength.map { "\($0) dBm" })
+            add("Largest Write", bluetooth.largestWrite.map { "\($0) bytes" })
+            add("Battery Service", bluetooth.batteryLevel.map { "\($0)%" })
+            add("Services", bluetooth.services.isEmpty ? nil : bluetooth.services.joined(separator: "\n"))
+        }
         return rows
     }
 }

@@ -7,6 +7,19 @@ public struct Battery: Equatable, Sendable {
     public let isFull: Bool
     public let status: UInt8
 
+    init(percent: Int, isCharging: Bool, isFull: Bool, status: UInt8) {
+        self.percent = percent
+        self.isCharging = isCharging
+        self.isFull = isFull
+        self.status = status
+    }
+
+    /// A level from the Bluetooth battery service, which says nothing about charging
+    public init?(serviceLevel: Int?) {
+        guard let serviceLevel, (0...100).contains(serviceLevel) else { return nil }
+        self.init(percent: serviceLevel, isCharging: false, isFull: false, status: 0)
+    }
+
     /// By cable a mouse that is not full is charging, whatever state it reports
     public func connected(byCable isWired: Bool) -> Battery {
         guard isWired, !isFull, !isCharging else { return self }
