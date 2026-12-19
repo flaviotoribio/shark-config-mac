@@ -4,6 +4,7 @@
 // Reads must ask for the exact report length: the firmware only looks at the low byte of the
 // requested length.
 
+import CoreBluetooth
 import Foundation
 import IOKit.hid
 
@@ -782,7 +783,7 @@ public final class MouseMonitor {
 
         switch request {
         case .mice:
-            return onMain { .mice(connected.compactMap(BridgeMouse.init), isSettled: isSettled) }
+            return onMain { .mice(connected.compactMap(BridgeMouse.init), isSettled: isSettled, isBluetoothDenied: Self.isBluetoothDenied) }
         case .hold(let mouse, let holder):
             guard let connection = found(mouse) else { return .refused }
             return connection.lease(to: holder) ? .sent(kIOReturnSuccess) : .busy
@@ -826,6 +827,9 @@ public final class MouseMonitor {
 
     /// False while the first look for mice is not over, as when macOS is still asking the
     /// user to allow Bluetooth
+    /// The user answered no when macOS asked whether the app may use Bluetooth
+    public static var isBluetoothDenied: Bool { CBCentralManager.authorization == .denied }
+
     public var isSettled: Bool {
         bluetooth.isSettled && startedAt.map { Date().timeIntervalSince($0) > Self.announceTime } != false
     }

@@ -14,7 +14,7 @@ final class BridgeTests: XCTestCase {
         let app = MouseMonitor()
         app.attach(mouse)
         let tool = MouseMonitor()
-        if case .mice(let mice, _) = app.answer(.mice) {
+        if case .mice(let mice, _, _) = app.answer(.mice) {
             tool.attach(remote: mice, through: { app.answer($0) }, timeScale: 0)
         }
         return (app, tool)
@@ -146,7 +146,7 @@ final class BridgeTests: XCTestCase {
         let simulated = mouse(onBluetooth: false)
         let app = MouseMonitor()
         app.attach(simulated)
-        guard case .mice(let mice, _) = app.answer(.mice) else { return XCTFail("no mice") }
+        guard case .mice(let mice, _, _) = app.answer(.mice) else { return XCTFail("no mice") }
         let tools = (0..<2).map { _ in MouseMonitor() }
         tools.forEach { $0.attach(remote: mice, through: { app.answer($0) }, timeScale: 0) }
         let connections = try tools.map { try XCTUnwrap($0.connected.first) }

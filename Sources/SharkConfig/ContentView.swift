@@ -216,7 +216,11 @@ struct ContentView: View {
                 ContentUnavailableView(
                     "No Mouse Connected",
                     systemImage: "computermouse",
-                    description: Text("Connect the mouse with its USB cable or plug in its 2.4G dongle. It appears here automatically.")
+                    description: Text(
+                        MouseMonitor.isBluetoothDenied
+                            ? "Connect the mouse with its USB cable or plug in its 2.4G dongle. To see a mouse on Bluetooth, allow Shark Config in System Settings > Privacy & Security > Bluetooth."
+                            : "Connect the mouse with its USB cable, plug in its 2.4G dongle or pair it over Bluetooth. It appears here automatically."
+                    )
                 )
             }
         }

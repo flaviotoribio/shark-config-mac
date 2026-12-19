@@ -20,7 +20,7 @@ public enum BridgeRequest: Codable, Equatable {
 
 public enum BridgeReply: Codable, Equatable {
     /// `isSettled` is false while the app is still looking for mice
-    case mice([BridgeMouse], isSettled: Bool)
+    case mice([BridgeMouse], isSettled: Bool, isBluetoothDenied: Bool)
     case sent(Int32)
     case got(Int32, [UInt8])
     case answer([UInt8]?)

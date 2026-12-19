@@ -18,14 +18,19 @@ enum AppBridge {
         }
         var found: [BridgeMouse]?
         var hasSettled = false
+        var isBluetoothDenied = false
         wait(upTo: settleTimeout) {
-            guard case .mice(let mice, let isSettled) = BridgePort.ask(.mice) else { return true }
+            guard case .mice(let mice, let isSettled, let isDenied) = BridgePort.ask(.mice) else { return true }
             found = mice
+            isBluetoothDenied = isDenied
             hasSettled = isSettled || (!waitingForAll && mice.contains { $0.isOnCable })
             return hasSettled
         }
         guard let found else { throw ToolError.appNotReached }
         if !hasSettled { printError("sharkctl: Shark Config is still looking for mice on Bluetooth. If macOS asks, allow it to use Bluetooth.") }
+        if isBluetoothDenied {
+            printError("sharkctl: Shark Config is not allowed to use Bluetooth, so a mouse connected that way is not seen. Allow it in System Settings > Privacy & Security > Bluetooth.")
+        }
         monitor.attach(remote: found, through: BridgePort.ask)
         return monitor.connected
     }
