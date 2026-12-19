@@ -28,8 +28,9 @@ enum AppBridge {
         }
         guard let found else { throw ToolError.appNotReached }
         if !hasSettled { printError("sharkctl: Shark Config is still looking for mice on Bluetooth. If macOS asks, allow it to use Bluetooth.") }
-        if isBluetoothDenied {
-            printError("sharkctl: Shark Config is not allowed to use Bluetooth, so a mouse connected that way is not seen. Allow it in System Settings > Privacy & Security > Bluetooth.")
+        // Said only where a mouse on Bluetooth could be the one that is missing
+        if isBluetoothDenied, waitingForAll || !found.contains(where: \.isOnCable) {
+            printError("sharkctl: Shark Config is not allowed to use Bluetooth, so a mouse connected that way is not seen. Answer the question macOS asks, or allow it in System Settings > Privacy & Security > Bluetooth.")
         }
         monitor.attach(remote: found, through: BridgePort.ask)
         return monitor.connected
@@ -57,7 +58,7 @@ enum AppBridge {
                 let configuration = NSWorkspace.OpenConfiguration()
                 configuration.activates = false
                 configuration.addsToRecentItems = false
-                configuration.arguments = ["--serve"]
+                configuration.arguments = [BridgePort.windowlessArgument]
                 NSWorkspace.shared.openApplication(at: bundle, configuration: configuration)
             }
             spin(0.2)

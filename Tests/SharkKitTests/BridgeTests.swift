@@ -55,8 +55,8 @@ final class BridgeTests: XCTestCase {
         let unknown: [UInt8] = [0x10, 0x08, 0, 0, 0, 0, 0, 0]
         let cutShort = Array(Captured.dpi.dropLast())
 
-        let replies = [polling, unknown, cutShort].map { app.answer(.send(mouse: id, report: $0)) }
-            + [app.answer(.query(mouse: id, request: [0xa2, 0x08, 0, 0, 0, 0, 0, 0]))]
+        let replies = [polling, unknown, cutShort].map { app.answer(.send(mouse: id, holder: "tool", report: $0)) }
+            + [app.answer(.query(mouse: id, holder: "tool", request: [0xa2, 0x08, 0, 0, 0, 0, 0, 0]))]
 
         XCTAssertEqual(replies, Array(repeating: .refused, count: 4))
     }
@@ -64,7 +64,7 @@ final class BridgeTests: XCTestCase {
     func testRequestForAMouseTheAppDoesNotHoldIsRefused() {
         let (app, _) = bridge(to: mouse())
 
-        let reply = app.answer(.send(mouse: "another", report: Captured.dpi))
+        let reply = app.answer(.send(mouse: "another", holder: "tool", report: Captured.dpi))
 
         XCTAssertEqual(reply, .refused)
     }
@@ -94,10 +94,10 @@ final class BridgeTests: XCTestCase {
         let askingForIt: [UInt8] = [0xa0, 0x10, 0, 0, 0, 0, 0, 0]
 
         let replies = [
-            app.answer(.send(mouse: id, report: bootloader)),
-            app.answer(.send(mouse: id, report: askingForIt)),
-            app.answer(.get(mouse: id, id: 0x07, length: 8)),
-            app.answer(.get(mouse: id, id: 0x10, length: 8)),
+            app.answer(.send(mouse: id, holder: "tool", report: bootloader)),
+            app.answer(.send(mouse: id, holder: "tool", report: askingForIt)),
+            app.answer(.get(mouse: id, holder: "tool", id: 0x07, length: 8)),
+            app.answer(.get(mouse: id, holder: "tool", id: 0x10, length: 8)),
         ]
 
         XCTAssertEqual(replies, Array(repeating: .refused, count: 4))
@@ -140,6 +140,48 @@ final class BridgeTests: XCTestCase {
         XCTAssertEqual(whileHeld, [.busy, .sent(0)])
         XCTAssertEqual(afterAStrangersRelease, .busy)
         XCTAssertEqual(afterRelease, .sent(0))
+    }
+
+    func testOnlyTheRunThatHasTheMouseIsLetThroughToIt() throws {
+        let simulated = mouse(onBluetooth: false)
+        let (app, _) = bridge(to: simulated)
+        let id = try XCTUnwrap(app.connected.first?.bridgeID)
+        var report = Captured.dpi
+        report[24] = 0x02
+        Checksum.write(into: &report, at: 50)
+        while app.answer(.hold(mouse: id, holder: "first")) == .busy { usleep(1_000) }
+
+        let fromAnother = app.answer(.send(mouse: id, holder: "second", report: report))
+        let fromTheHolder = app.answer(.send(mouse: id, holder: "first", report: report))
+        _ = app.answer(.release(mouse: id, holder: "first"))
+        let afterItsTurn = app.answer(.send(mouse: id, holder: "first", report: report))
+
+        XCTAssertEqual(fromAnother, .busy)
+        XCTAssertEqual(fromTheHolder, .sent(0))
+        XCTAssertEqual(afterItsTurn, .busy)
+    }
+
+    func testToolKeepsTheMouseForAWholeCommand() throws {
+        let app = MouseMonitor()
+        app.attach(mouse(onBluetooth: false))
+        guard case .mice(let mice, _, _) = app.answer(.mice) else { return XCTFail("no mice") }
+        let tool = MouseMonitor()
+        tool.attach(remote: mice, through: { app.answer($0) }, timeScale: 0)
+        let connection = try XCTUnwrap(tool.connected.first)
+        let id = try XCTUnwrap(app.connected.first?.bridgeID)
+        var betweenExchanges: [BridgeReply] = []
+
+        connection.holding {
+            _ = connection.readReport(.dpi, profile: 1)
+            betweenExchanges.append(app.answer(.hold(mouse: id, holder: "another tool")))
+            _ = connection.readReport(.lighting, profile: 1)
+            betweenExchanges.append(app.answer(.hold(mouse: id, holder: "another tool")))
+        }
+        var afterwards = app.answer(.hold(mouse: id, holder: "another tool"))
+        while afterwards == .busy { usleep(1_000); afterwards = app.answer(.hold(mouse: id, holder: "another tool")) }
+
+        XCTAssertEqual(betweenExchanges, [.busy, .busy])
+        XCTAssertEqual(afterwards, .sent(0))
     }
 
     func testTwoToolsChangingOneMouseAtOnceBothSucceed() throws {
@@ -187,7 +229,7 @@ final class BridgeTests: XCTestCase {
     func testMessagesSurviveTheirEncoding() throws {
         let simulated = mouse()
         let (app, _) = bridge(to: simulated)
-        let requests: [BridgeRequest] = [.mice, .hold(mouse: "a", holder: "b"), .get(mouse: "a", id: 4, length: 56), .send(mouse: "a", report: [4, 56]), .query(mouse: "a", request: [0xa0]), .events(mouse: "a", after: nil)]
+        let requests: [BridgeRequest] = [.mice, .hold(mouse: "a", holder: "b"), .get(mouse: "a", holder: "b", id: 4, length: 56), .send(mouse: "a", holder: "b", report: [4, 56]), .query(mouse: "a", holder: "b", request: [0xa0]), .events(mouse: "a", after: nil)]
         let replies: [BridgeReply] = [app.answer(.mice), .sent(0), .answer(nil), .answer([1]), .events([[1, 2]], latest: 3), .got(0, [4]), .busy, .refused]
 
         let decodedRequests = try requests.map { try JSONDecoder().decode(BridgeRequest.self, from: JSONEncoder().encode($0)) }

@@ -192,10 +192,28 @@ public final class MouseConnection: @unchecked Sendable {
     /// One exchange with the mouse at a time, from this program and from any other sharing it
     private func exclusively<T>(_ exchange: () throws -> T) rethrows -> T {
         try queue.sync {
-            link.beginExchange()
-            defer { link.endExchange() }
+            if !isHeld { link.beginExchange() }
+            defer { if !isHeld { link.endExchange() } }
             return try exchange()
         }
+    }
+
+    private var isHeld = false
+
+    /// Keeps the mouse for everything `work` does, so that a command made of several exchanges
+    /// is not mixed with another program's. Called from one thread, the one that does the work
+    public func holding<T>(_ work: () throws -> T) rethrows -> T {
+        queue.sync {
+            link.beginExchange()
+            isHeld = true
+        }
+        defer {
+            queue.sync {
+                isHeld = false
+                link.endExchange()
+            }
+        }
+        return try work()
     }
 
     /// The mouse lent to one run of the command-line tool for an exchange
@@ -213,9 +231,13 @@ public final class MouseConnection: @unchecked Sendable {
 
     var isLent: Bool { leaseLock.withLock { lease != nil } }
 
-    /// Called for everything the holder sends the mouse, which keeps its turn alive
-    func keepLease() {
-        leaseLock.withLock { leaseUsedAt = Date() }
+    /// Whether `holder` has the mouse right now. Asking keeps its turn alive
+    func isLent(to holder: String) -> Bool {
+        leaseLock.withLock {
+            guard let lease, lease.holder == holder, lease.hasStarted else { return false }
+            leaseUsedAt = Date()
+            return true
+        }
     }
 
     /// Lends the mouse to `holder`, keeping this app's own exchanges and other holders off it.
@@ -223,7 +245,11 @@ public final class MouseConnection: @unchecked Sendable {
     /// cannot hold up the answers to another
     func lease(to holder: String) -> Bool {
         leaseLock.withLock {
-            if let lease { return lease.holder == holder && lease.hasStarted }
+            if let lease {
+                guard lease.holder == holder, lease.hasStarted else { return false }
+                leaseUsedAt = Date()
+                return true
+            }
             let new = Lease(holder: holder)
             lease = new
             leaseUsedAt = Date()
@@ -774,16 +800,10 @@ public final class MouseMonitor {
         func found(_ id: String) -> MouseConnection? {
             onMain { connected.first { $0.bridgeID == id } }
         }
-        /// For what goes to the mouse itself, which keeps the sender's turn alive
-        func used(_ id: String) -> MouseConnection? {
-            let connection = found(id)
-            connection?.keepLease()
-            return connection
-        }
 
         switch request {
         case .mice:
-            return onMain { .mice(connected.compactMap(BridgeMouse.init), isSettled: isSettled, isBluetoothDenied: Self.isBluetoothDenied) }
+            return onMain { .mice(connected.compactMap(BridgeMouse.init), isSettled: isSettled, isBluetoothDenied: Self.isBluetoothDenied || Self.isBluetoothUnanswered) }
         case .hold(let mouse, let holder):
             guard let connection = found(mouse) else { return .refused }
             return connection.lease(to: holder) ? .sent(kIOReturnSuccess) : .busy
@@ -791,17 +811,21 @@ public final class MouseMonitor {
             guard let connection = found(mouse) else { return .refused }
             connection.endLease(of: holder)
             return .sent(kIOReturnSuccess)
-        case .send(let mouse, let report):
-            guard let connection = used(mouse) else { return .refused }
+        case .send(let mouse, let holder, let report):
+            guard let connection = found(mouse) else { return .refused }
             let isAllowed = connection.transport == .bluetooth ? BluetoothFrame.isWritable(report) : MouseConnection.maySend(report)
-            return isAllowed ? .sent(connection.link.setFeature(report)) : .refused
-        case .get(let mouse, let id, let length):
-            guard let connection = used(mouse), connection.transport != .bluetooth,
+            guard isAllowed else { return .refused }
+            guard connection.isLent(to: holder) else { return .busy }
+            return .sent(connection.link.setFeature(report))
+        case .get(let mouse, let holder, let id, let length):
+            guard let connection = found(mouse), connection.transport != .bluetooth,
                   MouseConnection.mayRead(id), (1...Self.largestReport).contains(length) else { return .refused }
+            guard connection.isLent(to: holder) else { return .busy }
             let (result, report) = connection.link.getFeature(id, length: length)
             return .got(result, report)
-        case .query(let mouse, let request):
-            guard let connection = used(mouse), BluetoothFrame.requests.contains(request) else { return .refused }
+        case .query(let mouse, let holder, let request):
+            guard let connection = found(mouse), BluetoothFrame.requests.contains(request) else { return .refused }
+            guard connection.isLent(to: holder) else { return .busy }
             return .answer(connection.link.query(request))
         case .reconnect(let mouse):
             guard let connection = found(mouse) else { return .refused }
@@ -830,8 +854,12 @@ public final class MouseMonitor {
     /// The user answered no when macOS asked whether the app may use Bluetooth
     public static var isBluetoothDenied: Bool { CBCentralManager.authorization == .denied }
 
+    /// macOS asked whether the app may use Bluetooth and has no answer yet
+    public static var isBluetoothUnanswered: Bool { CBCentralManager.authorization == .notDetermined }
+
     public var isSettled: Bool {
-        bluetooth.isSettled && startedAt.map { Date().timeIntervalSince($0) > Self.announceTime } != false
+        // No mouse comes from Bluetooth until the user has allowed it
+        (Self.isBluetoothUnanswered || bluetooth.isSettled) && startedAt.map { Date().timeIntervalSince($0) > Self.announceTime } != false
     }
 
     /// The mice and what they sent are kept on the main thread

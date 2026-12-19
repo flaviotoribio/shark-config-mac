@@ -22,8 +22,7 @@ final class BridgeHost {
 /// of that same running copy; left alone, it quits once the tool has stopped asking
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    static let windowlessArgument = "--serve"
-    private(set) static var isWindowless = CommandLine.arguments.contains(windowlessArgument)
+    private(set) static var isWindowless = CommandLine.arguments.contains(BridgePort.windowlessArgument)
 
     private var idleTimer: Timer?
     private var quitTimer: Timer?
@@ -40,7 +39,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         guard Self.isWindowless else { return }
-        NSApp.windows.forEach { $0.close() }
         model.serve()
         idleTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.quitIfIdle() }
@@ -49,7 +47,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func quitIfIdle() {
         // Quitting would take down the question macOS may be asking about Bluetooth
-        guard Self.isWindowless, model.monitor.isSettled, model.monitor.idleTime > Self.idleLimit else { return }
+        guard Self.isWindowless, !MouseMonitor.isBluetoothUnanswered, model.monitor.isSettled else { return }
+        guard model.monitor.idleTime > Self.idleLimit else { return }
         NSApp.terminate(nil)
     }
 

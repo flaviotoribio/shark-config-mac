@@ -7,6 +7,15 @@ final class InvocationTests: XCTestCase {
         try Invocation(arguments: line.split(separator: " ").map(String.init)).command
     }
 
+    func testOnlyWhatBluetoothCarriesIsRunOverIt() throws {
+        let carried = ["read", "raw", "dpi 1 800", "backup file.json"]
+        let notCarried = ["polling 1000", "profile 2", "restore file.json", "reset", "reconnect"]
+
+        let needsCable = try (carried + notCarried).map { try command($0).needsCableOrDongle }
+
+        XCTAssertEqual(needsCable, [false, false, false, false, true, true, true, true, true])
+    }
+
     func testNoArgumentsReadsTheSettings() throws {
         let arguments: [String] = []
 

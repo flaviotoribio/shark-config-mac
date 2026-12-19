@@ -29,7 +29,7 @@ struct SharkConfigApp: App {
                 }
         }
         .windowResizability(.contentSize)
-        .launchingWithoutWindow(AppDelegate.isWindowless)
+        .defaultLaunchBehavior(AppDelegate.isWindowless ? .suppressed : .automatic)
         .commands {
             CommandGroup(replacing: .appInfo) {
                 Button("About \(About.appName)") { About.showPanel() }
@@ -121,15 +121,5 @@ struct MainWindowCommand: View {
     var body: some View {
         Button(Self.title) { openWindow(id: SharkConfigApp.windowID) }
             .keyboardShortcut("0")
-    }
-}
-
-private extension Scene {
-    /// Before macOS 15 the window is closed as soon as the app has launched instead
-    func launchingWithoutWindow(_ isWindowless: Bool) -> some Scene {
-        if #available(macOS 15, *) {
-            return defaultLaunchBehavior(isWindowless ? .suppressed : .automatic)
-        }
-        return self
     }
 }

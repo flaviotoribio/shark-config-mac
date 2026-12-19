@@ -12,6 +12,7 @@ enum ToolError: LocalizedError {
     case invalid(String)
     case noSuchMouse(String)
     case appNotReached
+    case notOverBluetooth
 
     var errorDescription: String? {
         switch self {
@@ -25,6 +26,8 @@ enum ToolError: LocalizedError {
                 + ". Say which it is with --model \(candidates.map(Device.keyword).joined(separator: ", --model "))."
         case .missingReport(let key):
             "The mouse returned no usable \(key.rawValue) report."
+        case .notOverBluetooth:
+            "This command needs the mouse on its USB cable or its 2.4G dongle. Over Bluetooth the mouse takes DPI, sensor, button, lighting and power settings only."
         case .appNotReached:
             "Shark Config did not answer. Open it, or run the sharkctl that is inside the app, which starts it unseen."
         case .noSuchMouse(let choice):

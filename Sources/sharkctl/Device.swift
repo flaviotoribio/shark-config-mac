@@ -122,6 +122,7 @@ extension Device {
     }
 
     func reconnect() throws {
+        if mouse.transport == .bluetooth { throw ToolError.notOverBluetooth }
         try mouse.reconnect()
         printRow("Reconnected", mouse.name)
     }

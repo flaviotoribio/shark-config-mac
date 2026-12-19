@@ -2,7 +2,7 @@
 
 [![Release](https://img.shields.io/github/v/release/flaviotoribio/shark-config-mac)](https://github.com/flaviotoribio/shark-config-mac/releases/latest)
 [![Tests](https://github.com/flaviotoribio/shark-config-mac/actions/workflows/test.yml/badge.svg)](https://github.com/flaviotoribio/shark-config-mac/actions/workflows/test.yml)
-[![macOS 14+](https://img.shields.io/badge/macOS-14%2B-blue)](#install)
+[![macOS 15+](https://img.shields.io/badge/macOS-15%2B-blue)](#install)
 [![License: MIT](https://img.shields.io/github/license/flaviotoribio/shark-config-mac)](LICENSE)
 
 A native macOS app and command-line tool for the settings of Attack Shark mice: the R1 it was written for, and 17 other models that share its protocol (X1, X3, X6, X8, X11, G3 and V3 series, V5 SE, V6). Everything it changes is stored in the mouse, so the app does not need to stay open.
@@ -13,9 +13,9 @@ This is an independent project, not affiliated with Attack Shark.
 
 ## Install
 
-Download `Shark-Config-<version>.zip` from the [releases page](https://github.com/flaviotoribio/shark-config-mac/releases), unzip it and move Shark Config to Applications. It runs on macOS 14 or later, on Apple silicon and Intel Macs.
+Download `Shark-Config-<version>.zip` from the [releases page](https://github.com/flaviotoribio/shark-config-mac/releases), unzip it and move Shark Config to Applications. It runs on macOS 15 or later, on Apple silicon and Intel Macs.
 
-The app is not signed with an Apple developer certificate, so macOS blocks it the first time. Open it once, dismiss the warning, then go to System Settings → Privacy & Security and click Open Anyway. macOS also asks to let the app use Bluetooth, which it needs only for a mouse connected that way. Both are needed once per version.
+The app is not signed with an Apple developer certificate, so macOS blocks it the first time. Open it once, dismiss the warning, then go to System Settings → Privacy & Security and click Open Anyway. macOS also asks to let the app use Bluetooth, which it needs only for a mouse connected that way. Both are needed once per version. If Bluetooth was denied, allow it in System Settings → Privacy & Security → Bluetooth.
 
 ## Features
 
@@ -83,7 +83,7 @@ The tool reaches the mouse through the app, whether it is open or not, so both c
 
 ## Building
 
-Needs Xcode on macOS 14 or later. No other dependencies. The build is universal: it runs on Apple silicon and Intel Macs (tested on Apple silicon only).
+Needs Xcode on macOS 15 or later. No other dependencies. The build is universal: it runs on Apple silicon and Intel Macs (tested on Apple silicon only).
 
 ```bash
 make [run|demo|simulate|test|install|release|icon|clean]

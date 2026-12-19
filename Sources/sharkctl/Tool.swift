@@ -23,6 +23,7 @@ struct Tool {
     }
 
     func run(_ command: Command) throws {
+        if mouse.transport == .bluetooth, command.needsCableOrDongle { throw ToolError.notOverBluetooth }
         switch command {
         case .help, .version, .battery, .list, .reconnect:
             preconditionFailure("handled without reading the settings")

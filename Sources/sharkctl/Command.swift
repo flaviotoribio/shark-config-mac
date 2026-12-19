@@ -150,3 +150,14 @@ private func keyTap(_ word: String) throws -> [Macro.Step] {
         Macro.Step(input: .key(key), isPress: false, delay: delay),
     ]
 }
+
+extension Command {
+    /// What Bluetooth does not carry: the polling rate, profiles, macros, and whatever rewrites
+    /// or reads every profile
+    var needsCableOrDongle: Bool {
+        switch self {
+        case .polling, .profile, .restore, .reset, .resetAll, .macro, .macroSet, .reconnect: true
+        default: false
+        }
+    }
+}

@@ -3,7 +3,7 @@ import PackageDescription
 
 let package = Package(
     name: "SharkConfig",
-    platforms: [.macOS(.v14)],
+    platforms: [.macOS("15.0")],
     targets: [
         .target(name: "SharkKit"),
         .executableTarget(name: "sharkctl", dependencies: ["SharkKit"]),

@@ -14,7 +14,11 @@ func run(_ invocation: Invocation) throws {
     switch invocation.command {
     case .battery: device.printBatteryAndModel()
     case .reconnect: try device.reconnect()
-    default: try Tool(device: device, profile: invocation.profile, model: invocation.model).run(invocation.command)
+    default:
+        // Reading the settings and changing them is one turn on the mouse
+        try device.mouse.holding {
+            try Tool(device: device, profile: invocation.profile, model: invocation.model).run(invocation.command)
+        }
     }
 }
 
