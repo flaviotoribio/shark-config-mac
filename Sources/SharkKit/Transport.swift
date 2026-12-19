@@ -25,7 +25,7 @@ public enum MouseError: LocalizedError {
     case stoppedAnswering
     case incompleteRead
 
-    private static let sleepHint = "On the 2.4G dongle the mouse stops answering while it sleeps: move it, then try again."
+    private static let sleepHint = "On the 2.4G dongle the mouse stops answering while it sleeps: click one of its buttons, then try again."
 
     public var errorDescription: String? {
         func hex(_ code: IOReturn) -> String { String(format: "0x%08x", UInt32(bitPattern: code)) }

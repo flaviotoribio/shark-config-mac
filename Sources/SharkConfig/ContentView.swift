@@ -37,6 +37,7 @@ enum Pane: String, CaseIterable, Identifiable {
 }
 
 struct ContentView: View {
+    private static let bluetoothDeniedNote = "To see a mouse on Bluetooth, allow Shark Config in System Settings > Privacy & Security > Bluetooth."
     @EnvironmentObject private var model: MouseModel
     @State private var pane: Pane? = .overview
 
@@ -201,7 +202,10 @@ struct ContentView: View {
                 ContentUnavailableView(
                     "Waiting for the Mouse",
                     systemImage: "antenna.radiowaves.left.and.right",
-                    description: Text("The 2.4G dongle is connected. Switch the mouse to 2.4G mode and move it; it appears here once it reports in.")
+                    description: Text(
+                        "The 2.4G dongle is connected. Switch the mouse to 2.4G mode and click one of its buttons; it appears here once it reports in."
+                            + (model.isBluetoothDenied ? " " + Self.bluetoothDeniedNote : "")
+                    )
                 )
             case .unsupported:
                 ContentUnavailableView {
@@ -217,8 +221,8 @@ struct ContentView: View {
                     "No Mouse Connected",
                     systemImage: "computermouse",
                     description: Text(
-                        MouseMonitor.isBluetoothDenied
-                            ? "Connect the mouse with its USB cable or plug in its 2.4G dongle. To see a mouse on Bluetooth, allow Shark Config in System Settings > Privacy & Security > Bluetooth."
+                        model.isBluetoothDenied
+                            ? "Connect the mouse with its USB cable or plug in its 2.4G dongle. " + Self.bluetoothDeniedNote
                             : "Connect the mouse with its USB cable, plug in its 2.4G dongle or pair it over Bluetooth. It appears here automatically."
                     )
                 )

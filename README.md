@@ -62,7 +62,7 @@ Only the R1 has been tested in full on a real mouse: by cable, through the dongl
 
 Limits:
 
-- Through the dongle the mouse stops answering while it sleeps: move it and try again.
+- Through the dongle the mouse stops answering while it sleeps: click one of its buttons and try again.
 - Over Bluetooth the app reads the profile in use and sets DPI, sensor options, buttons, lighting and power timers. The rest needs the cable or the dongle. Only a mouse already connected to this Mac is used; the app never scans for others.
 - The X3 Pro works through its standard dongle only, not by cable, so its rates above 1000 Hz are not available.
 - The high-speed (4K/8K) receivers of the X3 Pro, X8 Pro and X11 Pro are not supported, nor are firmware updates.

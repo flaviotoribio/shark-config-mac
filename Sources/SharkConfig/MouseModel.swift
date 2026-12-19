@@ -20,6 +20,9 @@ final class MouseModel: ObservableObject {
     @Published private(set) var phase: Phase = .searching {
         didSet { if phase != oldValue { DebugLog.shared.note("app: \(phase)") } }
     }
+    /// The user answered no when macOS asked whether the app may use Bluetooth
+    @Published private(set) var isBluetoothDenied = false
+    private var bluetoothAnswerTimer: Timer?
     @Published private(set) var settings: MouseSettings?
     @Published private(set) var raw: RawReports?
     /// The settings reports the mouse did not return. The window shows the model's defaults for
@@ -203,6 +206,13 @@ final class MouseModel: ObservableObject {
         if let serveError { phase = .failed(serveError) }
         // Mice found while the app ran without its window
         pickMouse()
+        // macOS does not say when the user answers its question, or changes the answer later
+        bluetoothAnswerTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.isBluetoothDenied != MouseMonitor.isBluetoothDenied else { return }
+                self.isBluetoothDenied = MouseMonitor.isBluetoothDenied
+            }
+        }
     }
 
     /// Uses the mouse the user picked; else one on its cable, then one on Bluetooth, then the dongle
