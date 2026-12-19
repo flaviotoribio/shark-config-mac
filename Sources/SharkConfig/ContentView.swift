@@ -33,6 +33,7 @@ enum Pane: String, CaseIterable, Identifiable {
 
     static let main: [Pane] = [.overview, .dpi, .buttons, .lighting, .power]
     static let advanced: [Pane] = [.device, .raw]
+    static let scrolling: [Pane] = [.overview] + advanced
 }
 
 struct ContentView: View {
@@ -166,8 +167,9 @@ struct ContentView: View {
                 }
             }
             .formStyle(.grouped)
-            // The window is sized so every settings section fits; only the advanced ones scroll
-            .scrollDisabled(!Pane.advanced.contains(pane ?? .overview))
+            // The window is sized so every settings section fits. The advanced ones scroll, and
+            // so does the overview, whose warnings and notes can add up
+            .scrollDisabled(!Pane.scrolling.contains(pane ?? .overview))
         } else {
             switch model.phase {
             case .failed(let message):
