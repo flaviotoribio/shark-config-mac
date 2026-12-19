@@ -23,6 +23,7 @@ public enum MouseError: LocalizedError {
     case notConfirmed(report: UInt8)
     case reconnectFailed(IOReturn)
     case stoppedAnswering
+    case incompleteRead
 
     private static let sleepHint = "On the 2.4G dongle the mouse stops answering while it sleeps: move it, then try again."
 
@@ -56,6 +57,8 @@ public enum MouseError: LocalizedError {
             return "The mouse didn't confirm the change (report \(hexString([report]))). " + Self.sleepHint
         case .stoppedAnswering:
             return "The mouse stopped answering. " + Self.sleepHint
+        case .incompleteRead:
+            return "The mouse did not return all of its settings, so no backup was saved. On the 2.4G dongle, move the mouse closer to it and try again."
         case .reconnectFailed(let code):
             return "macOS could not reconnect the mouse (\(hex(code)))."
         case .notApplied(let report):
@@ -581,6 +584,27 @@ public final class MouseConnection: @unchecked Sendable {
     /// Every profile's reports and every stored macro the mouse returns. A mouse without the
     /// profile report has one profile
     public func readEverything(for model: KnownModel) -> (profiles: [Int: RawReports], macros: [Int: [[UInt8]]]) {
+        let all = readWhole(for: model)
+        return (all.profiles, all.macros)
+    }
+
+    /// Everything the mouse holds, for a backup: read again when part of it is missing, as on a
+    /// weak 2.4G link, and never returned in part
+    public func readForBackup(for model: KnownModel) throws -> (profiles: [Int: RawReports], macros: [Int: [[UInt8]]]) {
+        let attempts = 3
+        for attempt in 1...attempts {
+            let all = readWhole(for: model)
+            if all.isComplete { return (all.profiles, all.macros) }
+            DebugLog.shared.note("[\(tag)] incomplete read of the whole mouse, attempt \(attempt)")
+            pause(500_000)
+        }
+        throw MouseError.incompleteRead
+    }
+
+    /// Incomplete when the profile in use returned nothing, when a profile the mouse says it has
+    /// returned less than the first, or when macros stopped coming partway
+    private func readWhole(for model: KnownModel) -> (profiles: [Int: RawReports], macros: [Int: [[UInt8]]], isComplete: Bool) {
+        var isComplete = true
         var profiles = [1: readAll(for: model, profile: 1)]
         if profiles[1]?[.profiles] != nil {
             for profile in 2...ProfileSettings.maximumCount {
@@ -589,13 +613,24 @@ public final class MouseConnection: @unchecked Sendable {
             }
         }
         var macros: [Int: [[UInt8]]] = [:]
+        var hasReadAMacro = false
         if model.macroFormat.isReadable {
             for number in model.buttonLayout.macroNumbers.values.sorted() {
-                guard let parts = try? readMacro(number: number, format: model.macroFormat) else { break }
+                guard let parts = try? readMacro(number: number, format: model.macroFormat) else {
+                    // A mouse that returns no macro at all fails on the first
+                    if hasReadAMacro { isComplete = false }
+                    break
+                }
+                hasReadAMacro = true
                 if !parts.isEmpty { macros[number] = parts }
             }
         }
-        return (profiles, macros)
+        let first = profiles[1] ?? [:]
+        if first.isEmpty { isComplete = false }
+        if let count = first[.profiles].flatMap(ProfileSettings.init(report:))?.count, count > 1 {
+            for profile in 2...count where Set(profiles[profile, default: [:]].keys) != Set(first.keys) { isComplete = false }
+        }
+        return (profiles, macros, isComplete)
     }
 
     /// Writes a checked backup: the number of profiles first, so that each one exists when its

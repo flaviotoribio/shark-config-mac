@@ -3,7 +3,7 @@ import SharkKit
 
 extension Tool {
     func saveBackup(to path: String) throws {
-        let contents = mouse.readEverything(for: model)
+        let contents = try mouse.readForBackup(for: model)
         let backup = Backup(
             model: model,
             deviceName: mouse.name,

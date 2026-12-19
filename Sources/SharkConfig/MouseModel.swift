@@ -651,7 +651,7 @@ final class MouseModel: ObservableObject {
         Task {
             let result = await Task.detached {
                 Result {
-                    let contents = mouse?.readEverything(for: model) ?? (profiles: [profileInUse: raw], macros: [:])
+                    let contents = try mouse?.readForBackup(for: model) ?? (profiles: [profileInUse: raw], macros: [:])
                     let profileSettings = contents.profiles[1]?[.profiles].flatMap(ProfileSettings.init(report:))
                     let backup = Backup(
                         model: model,
