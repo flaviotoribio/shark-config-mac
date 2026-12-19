@@ -6,6 +6,7 @@ enum Command: Equatable {
     case read
     case raw
     case battery
+    case list
     case reconnect
     case polling(hertz: Int, forReceiver: Bool)
     case dpi(stage: Int, dpi: Int)
@@ -29,12 +30,15 @@ struct Invocation: Equatable {
     let profile: Int?
     /// Which model the mouse is, for one that cannot say so itself
     let model: String?
+    /// Which of several connected mice: its number or ID in `list`; without the option, the first
+    let mouse: String?
     let command: Command
 
     init(arguments: [String]) throws {
         var words = arguments
         profile = try Self.take("--profile", from: &words).map(integer)
         model = try Self.take("--model", from: &words)?.lowercased()
+        mouse = try Self.take("--mouse", from: &words)?.lowercased()
         command = try Command(name: words.first ?? "read", parameters: Array(words.dropFirst()))
     }
 
@@ -60,6 +64,8 @@ extension Command {
             self = .raw
         case ("battery", 0):
             self = .battery
+        case ("list", 0):
+            self = .list
         case ("reconnect", 0):
             self = .reconnect
         case ("polling", 1):

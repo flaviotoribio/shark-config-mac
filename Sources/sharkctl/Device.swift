@@ -13,19 +13,48 @@ final class Device {
     private let monitor = MouseMonitor()
     private let status = Status()
 
-    init() throws {
+    /// `choice` is a mouse's number or ID in the list; without one, the first is used
+    init(choice: String? = nil) throws {
         monitor.onEvent = { [status] _, modelID, event in
             // An event may carry a byte that names no model; the one already known stands
             if status.modelID == nil || KnownModel.with(id: modelID) != nil { status.modelID = modelID }
             if case .battery(let level) = event { status.battery = level }
         }
+        let mice = try Device.mice(on: monitor, includingBluetooth: choice != nil)
+        guard let choice else {
+            guard let mouse = mice.first else { throw MouseError.notFound }
+            self.mouse = mouse
+            return
+        }
+        guard let index = Device.index(of: choice, among: mice.map(\.details.shortID)) else { throw ToolError.noSuchMouse(choice) }
+        mouse = mice[index]
+    }
+
+    /// The connected mice, in the order they are numbered: by cable, on Bluetooth, then the
+    /// dongle. With a mouse on its cable the app is only asked about Bluetooth when it matters
+    private static func mice(on monitor: MouseMonitor, includingBluetooth: Bool) throws -> [MouseConnection] {
         try monitor.start()
         // Devices already plugged in are announced on the run loop
         spin(0.3)
-        // A mouse on Bluetooth is used before the dongle, which stays plugged in meanwhile
-        if monitor.connected.first?.isWired != true { AppBridge.attachMice(to: monitor) }
-        guard let mouse = monitor.connected.first else { throw MouseError.notFound }
-        self.mouse = mouse
+        if includingBluetooth || monitor.connected.first?.isWired != true { AppBridge.attachMice(to: monitor) }
+        return monitor.connected
+    }
+
+    /// An ID is looked for first: one made of digits alone could pass for a number
+    static func index(of choice: String, among ids: [String]) -> Int? {
+        if let index = ids.firstIndex(of: choice) { return ids.lastIndex(of: choice) == index ? index : nil }
+        guard let number = Int(choice), ids.indices.contains(number - 1) else { return nil }
+        return number - 1
+    }
+
+    static func printMice() throws {
+        let monitor = MouseMonitor()
+        let mice = try mice(on: monitor, includingBluetooth: true)
+        if mice.isEmpty { return print("No mouse is connected.") }
+        for (index, mouse) in mice.enumerated() {
+            let name = mouse.modelFromProductID?.displayName ?? mouse.name
+            print("\(index + 1)  \(mouse.details.shortID)  \(name) (\(mouse.transport.name))")
+        }
     }
 
     /// The battery report arrives about every 2 seconds

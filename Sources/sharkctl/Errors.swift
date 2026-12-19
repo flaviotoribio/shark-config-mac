@@ -10,6 +10,7 @@ enum ToolError: LocalizedError {
     case ambiguousModel([KnownModel])
     case missingReport(ReportKey)
     case invalid(String)
+    case noSuchMouse(String)
 
     var errorDescription: String? {
         switch self {
@@ -23,6 +24,8 @@ enum ToolError: LocalizedError {
                 + ". Say which it is with --model \(candidates.map(Device.keyword).joined(separator: ", --model "))."
         case .missingReport(let key):
             "The mouse returned no usable \(key.rawValue) report."
+        case .noSuchMouse(let choice):
+            "No connected mouse has the number or id \(choice). Run \"sharkctl list\" to see them."
         case .invalid(let what):
             "Not a valid value: \(what)."
         }

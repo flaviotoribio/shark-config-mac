@@ -109,6 +109,19 @@ final class BluetoothTests: XCTestCase {
         XCTAssertNil(rows["Services"])
     }
 
+    func testShortIDFollowsTheBluetoothDeviceOrTheUSBPort() {
+        let onBluetooth = DeviceDetails(vendorID: 0x045e, productID: 0x40, bluetooth: BluetoothDetails(identifier: "FD8CD346"))
+        let samePort = [0x1d57, 0x1d57].map { DeviceDetails(vendorID: $0, productID: 0xfa60, locationID: 0x0110_0000) }
+        let otherPort = DeviceDetails(vendorID: 0x1d57, productID: 0xfa60, locationID: 0x0120_0000)
+
+        let ids = ([onBluetooth, onBluetooth] + samePort + [otherPort]).map(\.shortID)
+
+        XCTAssertEqual(ids[0], ids[1])
+        XCTAssertEqual(ids[2], ids[3])
+        XCTAssertEqual(Set(ids).count, 3)
+        XCTAssertTrue(ids.allSatisfy { $0.count == 6 })
+    }
+
     func testEveryModelHasItsOwnBluetoothProductID() {
         let ids = KnownModel.all.map(\.bluetoothProductID)
 

@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import IOKit
 import IOKit.hid
@@ -40,6 +41,15 @@ public struct DeviceDetails: Equatable, Sendable, Codable {
     public var bluetooth: BluetoothDetails?
 
     public var isDongle: Bool { productID == MouseUSB.dongleProductID }
+    /// A short name for this mouse that stays the same on this Mac. The mice carry no serial
+    /// number, so over Bluetooth it comes from the identifier macOS keeps for the device, and
+    /// on USB from the port it is plugged into
+    public var shortID: String {
+        let source = bluetooth?.identifier ?? "usb:\(vendorID):\(productID):\(locationID ?? 0)"
+        let digest = SHA256.hash(data: Data(source.utf8))
+        return digest.prefix(3).map { String(format: "%02x", $0) }.joined()
+    }
+
     public var kind: String { bluetooth != nil ? "Bluetooth Device" : isDongle ? "2.4G Dongle" : "USB Device" }
 
     public init(

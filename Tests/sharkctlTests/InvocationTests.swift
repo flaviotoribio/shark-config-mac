@@ -35,6 +35,31 @@ final class InvocationTests: XCTestCase {
         XCTAssertEqual(invocation.command, .polling(hertz: 500, forReceiver: false))
     }
 
+    func testMouseOptionIsTakenWithTheListCommandApart() throws {
+        let lines = [["--mouse", "A3F9C2", "battery"], ["list"]]
+
+        let invocations = try lines.map(Invocation.init(arguments:))
+
+        XCTAssertEqual(invocations.map(\.mouse), ["a3f9c2", nil])
+        XCTAssertEqual(invocations.map(\.command), [.battery, .list])
+    }
+
+    func testMouseIsChosenByNumberOrID() {
+        let ids = ["a3f9c2", "000002", "77b1e0"]
+
+        let chosen = ["1", "3", "77b1e0", "000002"].map { Device.index(of: $0, among: ids) }
+
+        XCTAssertEqual(chosen, [0, 2, 2, 1])
+    }
+
+    func testChoiceThatNamesNoSingleMouseIsRefused() {
+        let ids = ["a3f9c2", "a3f9c2", "77b1e0"]
+
+        let chosen = ["0", "4", "ffffff", "a3f9c2"].map { Device.index(of: $0, among: ids) }
+
+        XCTAssertEqual(chosen, [nil, nil, nil, nil])
+    }
+
     func testModelOptionNeedsAName() {
         let line = ["read", "--model"]
 

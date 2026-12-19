@@ -10,7 +10,8 @@ import SharkKit
 func run(_ invocation: Invocation) throws {
     if invocation.command == .help { return print(Usage.text) }
     if invocation.command == .version { return print("sharkctl \(ReleaseVersion.current)") }
-    let device = try Device()
+    if invocation.command == .list { return try Device.printMice() }
+    let device = try Device(choice: invocation.mouse)
     switch invocation.command {
     case .battery: device.printBatteryAndModel()
     case .reconnect: try device.reconnect()

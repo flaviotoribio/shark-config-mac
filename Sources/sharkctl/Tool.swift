@@ -24,7 +24,7 @@ struct Tool {
 
     func run(_ command: Command) throws {
         switch command {
-        case .help, .version, .battery, .reconnect:
+        case .help, .version, .battery, .list, .reconnect:
             preconditionFailure("handled without reading the settings")
         case .read:
             printSettings()

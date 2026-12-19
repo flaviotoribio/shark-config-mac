@@ -32,6 +32,7 @@ struct DevicePane: View {
         }
         if let note = model.knownModel?.variantNote { rows.append(("Variant", note)) }
         rows.append(("Connection", model.transport.name))
+        if let details = model.deviceDetails, !model.isDemo { rows.append(("ID", details.shortID)) }
         rows.append(("Firmware", model.firmware?.text ?? "Unknown"))
         if let battery = model.battery {
             rows.append(("Battery", String(format: "%d%%, status 0x%02x", battery.percent, battery.status)))

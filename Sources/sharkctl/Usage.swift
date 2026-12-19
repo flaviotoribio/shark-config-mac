@@ -1,12 +1,16 @@
 enum Usage {
     static let text = """
-        usage: sharkctl [--profile <number>] [--model <name>] [command]
+        usage: sharkctl [--mouse <number or id>] [--profile <number>] [--model <name>] [command]
+
+          --mouse picks one of several connected mice, by its number or its id in "list"; the id
+          stays the same between runs
 
           --model is only for a mouse that cannot say which model it is; the tool asks for it
 
           read                       decoded settings and battery (the default)
           raw                        the raw reports as hex
           battery                    battery level and model
+          list                       the connected mice, each with its number and id
           reconnect                  reconnect the mouse or dongle, like replugging it
           polling <hz>               set the polling rate
           polling receiver <hz>      set the rate used with the high-speed receiver
