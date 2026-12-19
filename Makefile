@@ -6,7 +6,7 @@
 #   make simulate open it with a simulated mouse: CASE=no-reads, or pick one in the Simulate menu
 #   make test     run the unit tests
 #   make install  copy the app to /Applications
-#   make release  build the two zips for a GitHub release into build/release
+#   make release  build the zip for a GitHub release into build/release
 #   make icon     redraw Support/Icon/AppIcon.icns from AppIcon.svg
 #   make clean
 
@@ -29,9 +29,7 @@ app:
 	/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $(VERSION)" "$(APP)/Contents/Info.plist"
 	/usr/libexec/PlistBuddy -c "Set :CFBundleVersion $(VERSION)" "$(APP)/Contents/Info.plist"
 	cp $(BIN)/SharkConfig "$(APP)/Contents/MacOS/SharkConfig"
-	cp $(BIN)/sharkctl build/sharkctl
 	cp $(BIN)/sharkctl "$(APP)/Contents/MacOS/sharkctl"
-	codesign --force --sign - build/sharkctl
 	codesign --force --sign - "$(APP)/Contents/MacOS/sharkctl"
 	codesign --force --sign - "$(APP)"
 
@@ -55,7 +53,6 @@ install: app
 release: test app
 	mkdir -p $(RELEASE)
 	ditto -c -k --keepParent "$(APP)" "$(RELEASE)/Shark-Config-$(VERSION).zip"
-	cd build && zip -q -X "release/sharkctl-$(VERSION).zip" sharkctl
 	cd $(RELEASE) && shasum -a 256 *-$(VERSION).zip > checksums.txt
 	cat $(RELEASE)/checksums.txt
 

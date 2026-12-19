@@ -79,7 +79,7 @@ Use `help` to list the commands. For a shorter command, add `alias sharkctl='"/A
 
 With several mice connected, `list` shows them and `--mouse` picks one by its number or its ID. The ID stays the same between runs: over Bluetooth it follows the mouse, by cable or dongle the USB port.
 
-A mouse on Bluetooth is reached through the app, whether it is open or not. By cable or dongle, don't run the tool while the app is open on the same mouse. The separate `sharkctl-<version>.zip` on the releases page reaches a mouse on Bluetooth only while the app is open.
+A mouse on Bluetooth is reached through the app, whether it is open or not. By cable or dongle, don't run the tool while the app is open on the same mouse.
 
 ## Building
 
@@ -89,9 +89,9 @@ Needs Xcode on macOS 14 or later. No other dependencies. The build is universal:
 make [run|demo|simulate|test|install|release|icon|clean]
 ```
 
-Plain `make` builds `build/Shark Config.app` and `build/sharkctl`. `make demo` opens the app with sample data, no mouse needed. `make simulate` opens it with a simulated mouse that misbehaves in a chosen way (no answers, no confirmations, unknown model and so on, picked in the Simulate menu), to see how the window copes; real mice are left alone.
+Plain `make` builds `build/Shark Config.app`, with `sharkctl` inside it. `make demo` opens the app with sample data, no mouse needed. `make simulate` opens it with a simulated mouse that misbehaves in a chosen way (no answers, no confirmations, unknown model and so on, picked in the Simulate menu), to see how the window copes; real mice are left alone.
 
-To release: set the version in `Sources/SharkKit/Version.swift`, commit, then push a tag with the same number (`v0.1.0`). GitHub builds and publishes the zips. `make release` builds the same files locally into `build/release`.
+To release: set the version in `Sources/SharkKit/Version.swift`, commit, then push a tag with the same number (`v0.1.0`). GitHub builds and publishes the zip. `make release` builds the same file locally into `build/release`.
 
 ## License
 
