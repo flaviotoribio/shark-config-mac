@@ -1,12 +1,24 @@
 import Foundation
 import SharkKit
 
-/// The mouse or dongle found on USB or, through the app, on Bluetooth, and what its status reports have told so far
+/// The mouse or dongle in use, reached through the app, and what its status reports have told so far
 final class Device {
-    /// Battery level and model, as the status reports bring them in
+    /// Battery level and model of the mouse in use, as its status reports bring them in
     private final class Status {
-        var battery: Battery?
-        var modelID: UInt8?
+        /// Reports arrive from every connected mouse, from before the one in use is settled
+        private var levels: [ObjectIdentifier: Battery] = [:]
+        private var models: [ObjectIdentifier: UInt8] = [:]
+        var source: ObjectIdentifier?
+
+        var battery: Battery? { source.flatMap { levels[$0] } }
+        var modelID: UInt8? { source.flatMap { models[$0] } }
+
+        func record(_ event: MouseEvent, modelID: UInt8, from connection: MouseConnection) {
+            let id = ObjectIdentifier(connection)
+            // An event may carry a byte that names no model; the one already known stands
+            if models[id] == nil || KnownModel.with(id: modelID) != nil { models[id] = modelID }
+            if case .battery(let level) = event { levels[id] = level }
+        }
     }
 
     let mouse: MouseConnection
@@ -15,29 +27,19 @@ final class Device {
 
     /// `choice` is a mouse's number or ID in the list; without one, the first is used
     init(choice: String? = nil) throws {
-        monitor.onEvent = { [status] _, modelID, event in
-            // An event may carry a byte that names no model; the one already known stands
-            if status.modelID == nil || KnownModel.with(id: modelID) != nil { status.modelID = modelID }
-            if case .battery(let level) = event { status.battery = level }
+        monitor.onEvent = { [status] connection, modelID, event in
+            status.record(event, modelID: modelID, from: connection)
         }
-        let mice = try Device.mice(on: monitor, includingBluetooth: choice != nil)
+        let mice = try AppBridge.attachMice(to: monitor, waitingForAll: choice != nil)
         guard let choice else {
             guard let mouse = mice.first else { throw MouseError.notFound }
             self.mouse = mouse
+            status.source = ObjectIdentifier(mouse)
             return
         }
         guard let index = Device.index(of: choice, among: mice.map(\.details.shortID)) else { throw ToolError.noSuchMouse(choice) }
         mouse = mice[index]
-    }
-
-    /// The connected mice, in the order they are numbered: by cable, on Bluetooth, then the
-    /// dongle. With a mouse on its cable the app is only asked about Bluetooth when it matters
-    private static func mice(on monitor: MouseMonitor, includingBluetooth: Bool) throws -> [MouseConnection] {
-        try monitor.start()
-        // Devices already plugged in are announced on the run loop
-        spin(0.3)
-        if includingBluetooth || monitor.connected.first?.isWired != true { AppBridge.attachMice(to: monitor) }
-        return monitor.connected
+        status.source = ObjectIdentifier(mouse)
     }
 
     /// An ID is looked for first: one made of digits alone could pass for a number
@@ -49,7 +51,7 @@ final class Device {
 
     static func printMice() throws {
         let monitor = MouseMonitor()
-        let mice = try mice(on: monitor, includingBluetooth: true)
+        let mice = try AppBridge.attachMice(to: monitor, waitingForAll: true)
         if mice.isEmpty { return print("No mouse is connected.") }
         for (index, mouse) in mice.enumerated() {
             let name = mouse.modelFromProductID?.displayName ?? mouse.name

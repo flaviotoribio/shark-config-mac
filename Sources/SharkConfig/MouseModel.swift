@@ -56,7 +56,7 @@ final class MouseModel: ObservableObject {
         toolChange?.cancel()
         toolChange = Task { [weak self] in
             try? await Task.sleep(for: .seconds(1))
-            guard !Task.isCancelled, let self, self.transport == .bluetooth, self.canRefresh else { return }
+            guard !Task.isCancelled, let self, self.canRefresh else { return }
             self.refresh()
         }
     }

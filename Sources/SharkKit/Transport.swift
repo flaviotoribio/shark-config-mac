@@ -64,7 +64,7 @@ public enum MouseError: LocalizedError {
 }
 
 /// How a mouse reaches the computer
-public enum MouseTransport: Sendable {
+public enum MouseTransport: String, Sendable, Codable {
     case cable, dongle, bluetooth
 
     public var name: String {
@@ -90,11 +90,16 @@ protocol MouseLink: AnyObject {
     func reconnect() -> IOReturn
     /// Over Bluetooth: sends a request and returns the notification that answers it
     func query(_ request: [UInt8]) -> [UInt8]?
+    /// Around each exchange, for a link that shares its mouse with another program
+    func beginExchange()
+    func endExchange()
 }
 
 extension MouseLink {
     var transport: MouseTransport { productID == MouseUSB.dongleProductID ? .dongle : .cable }
     func query(_ request: [UInt8]) -> [UInt8]? { nil }
+    func beginExchange() {}
+    func endExchange() {}
 }
 
 final class USBLink: MouseLink {
@@ -183,6 +188,53 @@ public final class MouseConnection: @unchecked Sendable {
     /// Names this device in the debug log
     var tag: String { transport == .bluetooth ? "bt" : String(format: "%04x", productID) }
 
+    /// One exchange with the mouse at a time, from this program and from any other sharing it
+    private func exclusively<T>(_ exchange: () throws -> T) rethrows -> T {
+        try queue.sync {
+            link.beginExchange()
+            defer { link.endExchange() }
+            return try exchange()
+        }
+    }
+
+    private let leaseLock = NSLock()
+    private var lease: DispatchSemaphore?
+    /// A tool that stopped without a word gives the mouse back after this long
+    private static let leaseLimit: TimeInterval = 10
+
+    /// Keeps this app's own exchanges off the mouse while the command-line tool has one going.
+    /// Returns once the mouse is free
+    func beginLease() {
+        endLease()
+        let started = DispatchSemaphore(value: 0)
+        let ended = DispatchSemaphore(value: 0)
+        leaseLock.withLock { lease = ended }
+        queue.async {
+            started.signal()
+            _ = ended.wait(timeout: .now() + Self.leaseLimit)
+        }
+        started.wait()
+    }
+
+    func endLease() {
+        leaseLock.withLock {
+            lease?.signal()
+            lease = nil
+        }
+    }
+
+    /// Whether a report may be sent to a mouse on USB: a settings report, or a request to
+    /// read one. Reports 0x07 and 0x10 are never sent nor asked for
+    static func maySend(_ report: [UInt8]) -> Bool {
+        guard let id = report.first else { return false }
+        if id == MouseUSB.handshakeReport { return report.count > 1 && !MouseUSB.forbiddenReports.contains(report[1]) }
+        return settingsReports.contains(id)
+    }
+
+    static func mayRead(_ id: UInt8) -> Bool {
+        id == MouseUSB.handshakeReport || (ReadSpec.all + [.macro]).contains { $0.id == id && !MouseUSB.forbiddenReports.contains(id) }
+    }
+
     private func pause(_ microseconds: Int) {
         let scaled = Double(microseconds) * link.timeScale
         if scaled >= 1 { usleep(useconds_t(scaled)) }
@@ -211,7 +263,7 @@ public final class MouseConnection: @unchecked Sendable {
     public func identify(_ model: KnownModel) -> KnownModel? {
         let base = model.candidates[0]
         guard base.candidates.count > 1 else { return base }
-        return queue.sync {
+        return exclusively {
             let buttons = unanswered.contains(.buttons) ? nil : attempt(.buttons)
             let version = attempt(.version)
             if let byButtons = buttons.flatMap(base.recognized(byButtonReport:)) {
@@ -251,7 +303,7 @@ public final class MouseConnection: @unchecked Sendable {
 
     /// One settings report, or nil if the mouse does not return it
     public func readReport(_ key: ReportKey, profile: Int = 1) -> [UInt8]? {
-        queue.sync { unanswered.contains(key) ? nil : attempt(ReadSpec.spec(for: key), profile: profile) }
+        exclusively { unanswered.contains(key) ? nil : attempt(ReadSpec.spec(for: key), profile: profile) }
     }
 
     /// Whether the mouse stopped answering just now. The next round of reads tries again
@@ -279,7 +331,7 @@ public final class MouseConnection: @unchecked Sendable {
     /// `remembering` is for the profile in use, the only one sure to exist
     /// Blocks for a second or more; call it off the main thread
     public func readAll(for model: KnownModel, profile: Int = 1, remembering: Bool = true) -> RawReports {
-        queue.sync {
+        exclusively {
             var raw = RawReports()
             var missed: Set<ReportKey> = []
             func fetch(_ spec: ReadSpec) {
@@ -324,14 +376,7 @@ public final class MouseConnection: @unchecked Sendable {
 
     /// The only place that sends anything to the mouse
     private func send(_ report: [UInt8]) -> IOReturn {
-        precondition(
-            report.first == MouseUSB.handshakeReport || MouseConnection.settingsReports.contains(report[0]),
-            "Report not on the write allowlist"
-        )
-        precondition(
-            report[0] != MouseUSB.handshakeReport || !MouseUSB.forbiddenReports.contains(report[1]),
-            "Reports 0x07 and 0x10 must never be requested"
-        )
+        precondition(MouseConnection.maySend(report), "Report not on the write allowlist")
         let result = link.setFeature(report)
         DebugLog.shared.traffic("SET", device: tag, report, result: result)
         return result
@@ -381,7 +426,7 @@ public final class MouseConnection: @unchecked Sendable {
         guard report.first == spec.id, spec.isPlausible(report) else { throw MouseError.malformed(report: spec.id) }
         var report = report
         report[2] = UInt8(profile)
-        return try queue.sync {
+        return try exclusively {
             try writePreamble()
             let start = Date()
             try write(report)
@@ -443,7 +488,7 @@ public final class MouseConnection: @unchecked Sendable {
     /// Reads the macro stored under `number`, following it into further numbers if it is chained.
     /// Returns the raw reports, or none for an empty slot
     public func readMacro(number: Int, format: MacroFormat) throws -> [[UInt8]] {
-        try queue.sync {
+        try exclusively {
             var reports: [[UInt8]] = []
             var next: Int? = number
             while let current = next, reports.count < MacroFormat.partLimit {
@@ -464,7 +509,7 @@ public final class MouseConnection: @unchecked Sendable {
         guard !reports.isEmpty, reports.allSatisfy({ $0.first == id && $0.count == Int($0[1]) }) else {
             throw MouseError.malformed(report: id)
         }
-        try queue.sync {
+        try exclusively {
             for report in reports {
                 try writePreamble()
                 let start = Date()
@@ -545,7 +590,7 @@ public final class MouseConnection: @unchecked Sendable {
     public func apply(_ profiles: ProfileSettings) throws -> [UInt8] {
         guard canWrite(.profiles) else { throw MouseError.writeNotAllowed(report: ReadSpec.profiles.id) }
         guard let report = profiles.writeReport else { throw MouseError.malformed(report: ReadSpec.profiles.id) }
-        return try queue.sync {
+        return try exclusively {
             try write(report)
             let readBack = try read(.profiles)
             guard ProfileSettings(report: readBack) == profiles else {
@@ -692,31 +737,61 @@ public final class MouseMonitor {
         bluetooth.start()
     }
 
-    /// False while the look for mice on Bluetooth is not over, as when macOS is still asking
-    /// the user to allow Bluetooth
-    public var isBluetoothSettled: Bool { bluetooth.isSettled }
-
-    /// Answers the command-line tool for the mice on Bluetooth. It may send them only what
-    /// this app itself sends over Bluetooth
+    /// Answers the command-line tool, which reaches every mouse through the app. It may send
+    /// them only what this app itself sends
     public func answer(_ request: BridgeRequest) -> BridgeReply {
-        let mice = connected.filter { $0.bridgeID != nil }
-        func link(_ id: String) -> MouseLink? { mice.first { $0.bridgeID == id }?.link }
+        func found(_ id: String) -> MouseConnection? {
+            onMain { connected.first { $0.bridgeID == id } }
+        }
 
         switch request {
         case .mice:
-            return .mice(mice.compactMap(BridgeMouse.init), isSettled: bluetooth.isSettled)
+            return onMain { .mice(connected.compactMap(BridgeMouse.init), isSettled: isSettled) }
+        case .hold(let mouse):
+            guard let connection = found(mouse) else { return .refused }
+            connection.beginLease()
+            return .sent(kIOReturnSuccess)
+        case .release(let mouse):
+            guard let connection = found(mouse) else { return .refused }
+            connection.endLease()
+            return .sent(kIOReturnSuccess)
         case .send(let mouse, let report):
-            guard let link = link(mouse), BluetoothFrame.isWritable(report) else { return .refused }
-            return .sent(link.setFeature(report))
+            guard let connection = found(mouse) else { return .refused }
+            let isAllowed = connection.transport == .bluetooth ? BluetoothFrame.isWritable(report) : MouseConnection.maySend(report)
+            return isAllowed ? .sent(connection.link.setFeature(report)) : .refused
+        case .get(let mouse, let id, let length):
+            guard let connection = found(mouse), connection.transport != .bluetooth,
+                  MouseConnection.mayRead(id), (1...Self.largestReport).contains(length) else { return .refused }
+            let (result, report) = connection.link.getFeature(id, length: length)
+            return .got(result, report)
         case .query(let mouse, let request):
-            guard let link = link(mouse), BluetoothFrame.requests.contains(request) else { return .refused }
-            return .answer(link.query(request))
+            guard let connection = found(mouse), BluetoothFrame.requests.contains(request) else { return .refused }
+            return .answer(connection.link.query(request))
+        case .reconnect(let mouse):
+            guard let connection = found(mouse) else { return .refused }
+            return .sent(connection.link.reconnect())
         case .events(let mouse, let after):
-            return ledger.events(from: mouse, after: after)
+            return onMain { ledger.events(from: mouse, after: after) }
         }
     }
 
-    /// Adds the mice an app holds on Bluetooth, each reached through `channel`
+    private static let largestReport = 256
+    /// Devices already plugged in are announced a moment after the watch starts
+    private static let announceTime: TimeInterval = 0.3
+    private var startedAt: Date?
+
+    /// False while the first look for mice is not over, as when macOS is still asking the
+    /// user to allow Bluetooth
+    public var isSettled: Bool {
+        bluetooth.isSettled && startedAt.map { Date().timeIntervalSince($0) > Self.announceTime } != false
+    }
+
+    /// The mice and what they sent are kept on the main thread
+    private func onMain<T>(_ body: () -> T) -> T {
+        Thread.isMainThread ? body() : DispatchQueue.main.sync(execute: body)
+    }
+
+    /// Adds the mice the app holds, each reached through `channel`
     public func attach(remote mice: [BridgeMouse], through channel: @escaping BridgeChannel, timeScale: Double = 1) {
         for mouse in mice {
             let link = RemoteLink(mouse: mouse, channel: channel, timeScale: timeScale)
@@ -766,6 +841,7 @@ public final class MouseMonitor {
             ] as [String: Int]
         }
         IOHIDManagerSetDeviceMatchingMultiple(manager, matches as CFArray)
+        startedAt = Date()
 
         let context = Unmanaged.passUnretained(self).toOpaque()
         IOHIDManagerRegisterDeviceMatchingCallback(

@@ -1,8 +1,7 @@
 // sharkctl: read and change an Attack Shark mouse from the terminal
 //
 // Every change is read back from the mouse, or confirmed by its status reply, before the tool
-// reports success. Don't run it while the app is reading the same mouse: the two would mix up
-// each other's answers
+// reports success. It reaches the mouse through the app, so the two never talk over each other
 
 import Foundation
 import SharkKit

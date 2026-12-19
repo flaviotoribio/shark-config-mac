@@ -1,11 +1,17 @@
 import Foundation
 import IOKit
 
-/// What the command-line tool asks of the app. macOS lets the app use Bluetooth where it ends a
-/// command-line tool that tries, so the tool reaches a mouse on Bluetooth through the app
+/// What the command-line tool asks of the app. Every mouse is reached through the app: two
+/// programs talking to one mouse mix up each other's answers, and macOS lets only the app
+/// use Bluetooth
 public enum BridgeRequest: Codable, Equatable {
     case mice
+    /// Around each exchange, so that the app's own wait until it is over
+    case hold(mouse: String)
+    case release(mouse: String)
     case send(mouse: String, report: [UInt8])
+    case get(mouse: String, id: UInt8, length: Int)
+    case reconnect(mouse: String)
     case query(mouse: String, request: [UInt8])
     /// The status reports numbered above `after`. Nil asks where the count stands
     case events(mouse: String, after: Int?)
@@ -15,6 +21,7 @@ public enum BridgeReply: Codable, Equatable {
     /// `isSettled` is false while the app is still looking for mice
     case mice([BridgeMouse], isSettled: Bool)
     case sent(Int32)
+    case got(Int32, [UInt8])
     case answer([UInt8]?)
     case events([[UInt8]], latest: Int)
     case refused
@@ -24,11 +31,15 @@ public struct BridgeMouse: Codable, Equatable {
     public let id: String
     let name: String
     let productID: Int
+    let transport: MouseTransport
     let details: DeviceDetails
+
+    public var isOnCable: Bool { transport == .cable }
 
     init?(_ connection: MouseConnection) {
         guard let id = connection.bridgeID else { return nil }
         self.id = id
+        transport = connection.transport
         name = connection.name
         productID = connection.productID
         details = connection.details
@@ -38,8 +49,8 @@ public struct BridgeMouse: Codable, Equatable {
 public typealias BridgeChannel = (BridgeRequest) -> BridgeReply?
 
 extension MouseConnection {
-    /// Names a mouse on Bluetooth to the command-line tool
-    var bridgeID: String? { link is RemoteLink ? nil : details.bluetooth?.identifier }
+    /// Names a mouse to the command-line tool for as long as it stays connected
+    var bridgeID: String? { link is RemoteLink ? nil : String(UInt(bitPattern: ObjectIdentifier(self).hashValue), radix: 16) }
 }
 
 /// The status reports each mouse sent, numbered for the tool to collect
@@ -70,12 +81,12 @@ struct BridgeLedger {
     }
 }
 
-/// A mouse on Bluetooth as the command-line tool has it: every exchange goes through the app
+/// A mouse as the command-line tool has it: every exchange goes through the app
 final class RemoteLink: MouseLink {
     let productID: Int
     let name: String
     let details: DeviceDetails
-    let transport = MouseTransport.bluetooth
+    let transport: MouseTransport
     let timeScale: Double
     var onInput: (([UInt8]) -> Void)?
 
@@ -90,6 +101,7 @@ final class RemoteLink: MouseLink {
         id = mouse.id
         name = mouse.name
         productID = mouse.productID
+        transport = mouse.transport
         details = mouse.details
         self.channel = channel
         self.timeScale = timeScale
@@ -102,9 +114,19 @@ final class RemoteLink: MouseLink {
         return result
     }
 
-    func getFeature(_ id: UInt8, length: Int) -> (result: IOReturn, report: [UInt8]) { (kIOReturnUnsupported, []) }
+    func getFeature(_ id: UInt8, length: Int) -> (result: IOReturn, report: [UInt8]) {
+        guard case .got(let result, let report) = channel(.get(mouse: self.id, id: id, length: length)) else { return (kIOReturnNotResponding, []) }
+        return (result, report)
+    }
 
-    func reconnect() -> IOReturn { kIOReturnUnsupported }
+    func reconnect() -> IOReturn {
+        guard case .sent(let result) = channel(.reconnect(mouse: id)) else { return kIOReturnNotResponding }
+        return result
+    }
+
+    func beginExchange() { _ = channel(.hold(mouse: id)) }
+
+    func endExchange() { _ = channel(.release(mouse: id)) }
 
     func query(_ request: [UInt8]) -> [UInt8]? {
         guard case .answer(let answer) = channel(.query(mouse: id, request: request)) else { return nil }
@@ -129,12 +151,14 @@ public final class BridgePort {
     private static let name = "io.github.flaviotoribio.shark-config.bridge"
     /// Waiting for an answer in a mode of its own keeps timers from asking again meanwhile
     private static let replyMode = "SharkConfigBridgeReply" as CFString
-    private static let timeout: CFTimeInterval = 4
+    /// Longer than the app may make the tool wait for a mouse it is using itself
+    private static let timeout: CFTimeInterval = 15
 
     private let handler: (BridgeRequest) -> BridgeReply
     private var port: CFMessagePort?
 
-    /// Nil when another process already answers on the port. Requests arrive on the main thread
+    /// Nil when another process already answers on the port. Requests arrive on a thread of
+    /// their own, so one that waits for the mouse does not hold up the window
     public init?(handler: @escaping (BridgeRequest) -> BridgeReply) {
         self.handler = handler
         var context = CFMessagePortContext(
@@ -148,7 +172,13 @@ public final class BridgePort {
         }
         guard let port = CFMessagePortCreateLocal(nil, Self.name as CFString, callback, &context, nil) else { return nil }
         self.port = port
-        CFRunLoopAddSource(CFRunLoopGetMain(), CFMessagePortCreateRunLoopSource(nil, port, 0), .commonModes)
+        let source = CFMessagePortCreateRunLoopSource(nil, port, 0)
+        let thread = Thread {
+            CFRunLoopAddSource(CFRunLoopGetCurrent(), source, .defaultMode)
+            CFRunLoopRun()
+        }
+        thread.name = "bridge"
+        thread.start()
     }
 
     deinit {

@@ -11,6 +11,7 @@ enum ToolError: LocalizedError {
     case missingReport(ReportKey)
     case invalid(String)
     case noSuchMouse(String)
+    case appNotReached
 
     var errorDescription: String? {
         switch self {
@@ -24,6 +25,8 @@ enum ToolError: LocalizedError {
                 + ". Say which it is with --model \(candidates.map(Device.keyword).joined(separator: ", --model "))."
         case .missingReport(let key):
             "The mouse returned no usable \(key.rawValue) report."
+        case .appNotReached:
+            "Shark Config did not answer. Open it, or run the sharkctl that is inside the app, which starts it unseen."
         case .noSuchMouse(let choice):
             "No connected mouse has the number or id \(choice). Run \"sharkctl list\" to see them."
         case .invalid(let what):

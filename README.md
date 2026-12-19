@@ -79,7 +79,7 @@ Use `help` to list the commands. For a shorter command, add `alias sharkctl='"/A
 
 With several mice connected, `list` shows them and `--mouse` picks one by its number or its ID. The ID stays the same between runs: over Bluetooth it follows the mouse, by cable or dongle the USB port.
 
-A mouse on Bluetooth is reached through the app, whether it is open or not. By cable or dongle, don't run the tool while the app is open on the same mouse.
+The tool reaches the mouse through the app, whether it is open or not, so both can be used at once and the window follows what the tool changes.
 
 ## Building
 

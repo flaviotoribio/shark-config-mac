@@ -69,13 +69,60 @@ final class BridgeTests: XCTestCase {
         XCTAssertEqual(reply, .refused)
     }
 
-    func testOnlyMiceOnBluetoothAreOffered() {
-        let (app, tool) = bridge(to: mouse(onBluetooth: false))
+    func testToolReadsAndChangesAMouseOnItsCableThroughTheApp() throws {
+        let simulated = mouse(onBluetooth: false)
+        let (app, tool) = bridge(to: simulated)
+        var report = Captured.dpi
+        report[24] = 0x02
+        Checksum.write(into: &report, at: 50)
 
-        let reply = app.answer(.mice)
+        let connection = try XCTUnwrap(tool.connected.first)
+        let raw = connection.readAll(for: simulated.model)
+        let stored = try connection.apply(report, as: .dpi)
 
-        XCTAssertEqual(reply, .mice([], isSettled: true))
-        XCTAssertTrue(tool.connected.isEmpty)
+        XCTAssertEqual(connection.transport, .cable)
+        XCTAssertEqual(raw[.profiles], Sample.reports[.profiles])
+        XCTAssertEqual(stored, report)
+        XCTAssertEqual(simulated.report(.dpi), report)
+        withExtendedLifetime(app) {}
+    }
+
+    func testForbiddenReportsAreRefusedOnTheCableToo() throws {
+        let (app, _) = bridge(to: mouse(onBluetooth: false))
+        let id = try XCTUnwrap(app.connected.first?.bridgeID)
+        let bootloader: [UInt8] = [0x10, 0x08, 0, 0, 0, 0, 0, 0]
+        let askingForIt: [UInt8] = [0xa0, 0x10, 0, 0, 0, 0, 0, 0]
+
+        let replies = [
+            app.answer(.send(mouse: id, report: bootloader)),
+            app.answer(.send(mouse: id, report: askingForIt)),
+            app.answer(.get(mouse: id, id: 0x07, length: 8)),
+            app.answer(.get(mouse: id, id: 0x10, length: 8)),
+        ]
+
+        XCTAssertEqual(replies, Array(repeating: .refused, count: 4))
+    }
+
+    func testAppWaitsWhileTheToolHasAnExchangeGoing() throws {
+        let (app, _) = bridge(to: mouse(onBluetooth: false))
+        let connection = try XCTUnwrap(app.connected.first)
+        let id = try XCTUnwrap(connection.bridgeID)
+        let appHasRead = expectation(description: "the app's own read")
+        var order: [String] = []
+        let lock = NSLock()
+
+        _ = app.answer(.hold(mouse: id))
+        DispatchQueue.global().async {
+            _ = connection.readReport(.dpi)
+            lock.withLock { order.append("app") }
+            appHasRead.fulfill()
+        }
+        Thread.sleep(forTimeInterval: 0.05)
+        lock.withLock { order.append("tool") }
+        _ = app.answer(.release(mouse: id))
+        wait(for: [appHasRead], timeout: 2)
+
+        XCTAssertEqual(order, ["tool", "app"])
     }
 
     func testToolThatJustArrivedIsNotHandedAnOlderStatusReply() {

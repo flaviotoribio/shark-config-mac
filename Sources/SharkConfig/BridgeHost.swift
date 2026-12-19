@@ -1,7 +1,7 @@
 import AppKit
 import SharkKit
 
-/// Answers the command-line tool, which reaches mice on Bluetooth through the app
+/// Answers the command-line tool, which reaches every mouse through the app
 @MainActor
 final class BridgeHost {
     private var port: BridgePort?
@@ -22,7 +22,7 @@ final class BridgeHost {
         guard port == nil else { return }
         port = BridgePort { request in
             let reply = monitor.answer(request)
-            if case .send = request { MainActor.assumeIsolated(onChange) }
+            if case .send = request { Task { @MainActor in onChange() } }
             return reply
         }
     }
@@ -38,14 +38,15 @@ final class BridgeHost {
         let monitor = MouseMonitor()
         var lastRequest = Date()
         let port = BridgePort { request in
-            lastRequest = Date()
+            DispatchQueue.main.async { lastRequest = Date() }
             return monitor.answer(request)
         }
         guard let port else { exit(0) }
+        try? monitor.start()
         monitor.startBluetooth()
         Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in
             // Quitting would take down the question macOS may be asking about Bluetooth
-            if monitor.isBluetoothSettled, Date().timeIntervalSince(lastRequest) > helperIdleLimit { exit(0) }
+            if monitor.isSettled, Date().timeIntervalSince(lastRequest) > helperIdleLimit { exit(0) }
         }
         withExtendedLifetime(port) { app.run() }
         exit(0)
