@@ -81,8 +81,8 @@ struct Tool {
     @discardableResult
     func apply(_ new: [UInt8], replacing original: [UInt8], as key: ReportKey) throws -> [UInt8] {
         warnIfAssumed(key)
-        print("before  \(hexString(original))\(assumed.contains(key) ? "   (defaults)" : "")")
-        print("sending \(hexString(new))")
+        printRow("Before", hexString(original))
+        printRow("Sending", hexString(new))
         let result = try mouse.apply(
             new,
             as: key,
@@ -90,7 +90,7 @@ struct Tool {
             readingBack: readsBack(key),
             isSame: model.holdSameSettings(as: key)
         )
-        print("after   \(hexString(result))")
+        printRow("After", hexString(result))
         return result
     }
 }

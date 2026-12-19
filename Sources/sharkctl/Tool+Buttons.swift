@@ -20,9 +20,9 @@ extension Tool {
     /// Sends the button report back unchanged and waits for the mouse to accept it
     func rewriteButtons() throws {
         let original = buttonReport
-        print("sending \(hexString(original))")
+        printRow("Sending", hexString(original))
         _ = try mouse.apply(original, as: .buttons, profile: profile, readingBack: false)
-        print("accepted by the mouse")
+        printRow("Status", "accepted")
     }
 
     private func binding(named word: String, forSlot slot: Int) throws -> ButtonBinding {
@@ -51,8 +51,8 @@ extension Tool {
             throw ToolError.invalid("command: this model does not return stored macros")
         }
         let reports = try mouse.readMacro(number: try macroNumber(forSlot: slot), format: format)
-        reports.forEach { print(hexString($0)) }
-        guard !reports.isEmpty, let macro = format.macro(from: reports) else { return print("No macro stored.") }
+        reports.forEach { printRow("Report", hexString($0)) }
+        guard !reports.isEmpty, let macro = format.macro(from: reports) else { return printRow("Macro", "none") }
         describe(macro)
     }
 
@@ -61,10 +61,10 @@ extension Tool {
         guard let reports = format.reports(for: macro, number: try macroNumber(forSlot: slot)) else {
             throw ToolError.invalid("macro: it is empty or too long")
         }
-        reports.forEach { print("sending \(hexString($0))") }
+        reports.forEach { printRow("Sending", hexString($0)) }
         let start = Date()
         try mouse.apply(macro: reports, format: format)
-        print("stored; status reply: \(mouse.verdict(on: ReadSpec.macro.id, since: start))")
+        printRow("Status", "stored, \(mouse.verdict(on: ReadSpec.macro.id, since: start))")
     }
 
     private func macroNumber(forSlot slot: Int) throws -> Int {
@@ -76,15 +76,17 @@ extension Tool {
 
     private func describe(_ macro: Macro) {
         switch macro.playback {
-        case .times(let count): print("Plays \(count) time\(count == 1 ? "" : "s")")
-        case .untilAnyButton: print("Repeats until a button is pressed")
-        case .whileHeld: print("Repeats while the button is held")
+        case .times(let count): printRow("Playback", "\(count) time\(count == 1 ? "" : "s")")
+        case .untilAnyButton: printRow("Playback", "until a button is pressed")
+        case .whileHeld: printRow("Playback", "while the button is held")
         }
-        for step in macro.steps {
+        printHeader("Steps")
+        for (index, step) in macro.steps.enumerated() {
+            let number = String(index + 1)
             if case .move(let dx, let dy) = step.input {
-                print("  move    \(dx), \(dy), \(step.delay) ms")
+                printEntry(number, "move", "\(dx) \(dy)", "\(step.delay) ms")
             } else {
-                print("  \(step.isPress ? "press  " : "release") \(step.input.name), \(step.delay) ms")
+                printEntry(number, step.isPress ? "press" : "release", step.input.name, "\(step.delay) ms")
             }
         }
     }

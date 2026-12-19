@@ -14,7 +14,7 @@ extension Tool {
             throw ToolError.invalid("\(hertz) Hz; this model offers \(list)")
         }
         try apply(new, replacing: original, as: .polling)
-        print("Polling rate set to \(hertz) Hz.")
+        printRow("Polling rate", "\(hertz) Hz")
     }
 
     func setDPI(stage: Int, to dpi: Int) throws {
@@ -43,8 +43,8 @@ extension Tool {
         }
         let readBack = try apply(new, replacing: original, as: .dpi)
         let stages = DPISettings(report: readBack, encoding: encoding)?.stages.filter(\.isEnabled) ?? []
-        let values = stages.map { $0.dpi.map(String.init) ?? "?" }
-        print("Stages now: \(values.joined(separator: ", "))")
+        let values = stages.map { $0.dpi.map(String.init) ?? "unknown" }
+        printRow("DPI stages", values.joined(separator: ", "))
     }
 
     func setPower(sleepSteps: Int, deepSleepMinutes: Int, debounceSteps: Int) throws {
@@ -81,7 +81,7 @@ extension Tool {
         profiles.current = number
         guard profiles.isValid else { throw ToolError.invalid("profile \(number); the mouse has \(profiles.count)") }
         let readBack = try mouse.apply(profiles)
-        print("after   \(hexString(readBack))")
+        printRow("After", hexString(readBack))
     }
 
     func resetProfile() throws {
@@ -96,12 +96,13 @@ extension Tool {
                 readingBack: readsBack(key),
                 isSame: model.holdSameSettings(as: key)
             )
-            print("reset \(key.rawValue)")
+            printRow("Reset", key.rawValue)
         }
     }
 
     func resetEverything() throws {
         try mouse.resetEverything(for: model)
-        print("reset every profile; the mouse now has 1 profile")
+        printRow("Reset", "every profile")
+        printRow("Profile", "1 of 1")
     }
 }

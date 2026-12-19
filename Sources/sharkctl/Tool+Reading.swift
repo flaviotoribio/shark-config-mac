@@ -5,16 +5,17 @@ extension Tool {
     func printRaw() {
         for spec in ReadSpec.all {
             guard let bytes = raw[spec.key] else { continue }
-            let note = assumed.contains(spec.key) ? ", not returned by the mouse: defaults" : ""
-            print("\(spec.key.rawValue) (report \(String(format: "%02x", spec.id))\(note))")
-            print(hexString(bytes), terminator: "\n\n")
+            printRow(spec.key.rawValue, hexString(bytes))
         }
+        warnAboutDefaults()
     }
 
     func printSettings() {
         let settings = MouseSettings(raw: raw, model: model)
-        printRow("Device", "\(model.displayName) (\(mouse.transport.name))")
-        printRow("Firmware", mouse.firmware(from: settings)?.text ?? "?")
+        printRow("Device", model.displayName)
+        printRow("Connection", mouse.transport.name)
+        printRow("ID", mouse.details.shortID)
+        printRow("Firmware", mouse.firmware(from: settings)?.text ?? "unknown")
         device.printBattery()
         settings.polling.map(printPolling)
         settings.dpi.map(printDPI)
@@ -22,25 +23,29 @@ extension Tool {
         settings.lighting.map(printLighting)
         settings.buttons.map(printButtons)
         if let profiles = settings.profiles { printRow("Profile", "\(profiles.current) of \(profiles.count)") }
+        warnAboutDefaults()
+        let mismatched = [
+            ("DPI", settings.dpi?.checksumOK), ("lighting", settings.lighting?.checksumOK), ("buttons", settings.buttons?.checksumOK),
+        ].filter { $0.1 == false }.map(\.0)
+        if !mismatched.isEmpty { printError("Checksum mismatch in the report for: \(mismatched.joined(separator: ", ")).") }
+    }
+
+    private func warnAboutDefaults() {
         let missing = ReadSpec.settings.map(\.key).filter { assumed.contains($0) && ($0 != .buttons || model.readsButtons) }
-        if !missing.isEmpty {
-            let names = missing.map(\.rawValue).joined(separator: ", ")
-            printError("Not returned by the mouse, shown as the model's defaults: \(names).")
-        }
+        guard !missing.isEmpty else { return }
+        printError("Not returned by the mouse, shown as the model's defaults: \(missing.map(\.rawValue).joined(separator: ", ")).")
     }
 
     private func printPolling(_ polling: Polling) {
         printRow("Polling rate", polling.hertz.map { "\($0) Hz" } ?? "code \(polling.code)")
-        if let receiver = polling.receiverHertz { printRow("With receiver", "\(receiver) Hz") }
+        if let receiver = polling.receiverHertz { printRow("Polling rate with receiver", "\(receiver) Hz") }
     }
 
     private func printDPI(_ dpi: DPISettings) {
-        print("DPI stages\(checksumWarning(dpi.checksumOK))")
+        printHeader("DPI stages")
         for (index, stage) in dpi.stages.enumerated() where stage.isEnabled {
-            let value = stage.dpi.map(String.init) ?? "?"
-            let padding = String(repeating: " ", count: max(0, 6 - value.count))
-            let mark = index == dpi.activeStage ? "  <- in use" : ""
-            print("  \(index + 1)  \(padding)\(value)  \(stage.color.hex)\(mark)")
+            let fields = [stage.dpi.map(String.init) ?? "unknown", stage.color.hex] + (index == dpi.activeStage ? ["selected"] : [])
+            print(Output.entry(String(index + 1), fields))
         }
     }
 
@@ -48,29 +53,23 @@ extension Tool {
         printRow("Ripple control", onOff(sensor.rippleControl))
         printRow("Angle snap", onOff(sensor.angleSnap))
         if let motionSync = sensor.motionSync { printRow("Motion sync", onOff(motionSync)) }
-        if let liftOff = sensor.liftOffDistance { printRow("Lift-off", liftOff.label) }
+        if let liftOff = sensor.liftOffDistance { printRow("Lift-off distance", liftOff.label) }
     }
 
     private func printLighting(_ lighting: Lighting) {
-        let details = [
-            lighting.modeName,
-            lighting.color.hex,
-            "brightness \(lighting.brightness)/8",
-            "speed \(lighting.speed)/8",
-        ]
-        printRow("Lighting", details.joined(separator: ", ") + checksumWarning(lighting.checksumOK))
+        printRow("Lighting", lighting.modeName)
+        printRow("Lighting color", lighting.color.hex)
+        printRow("Lighting brightness", "\(lighting.brightness) of 8")
+        printRow("Lighting speed", "\(lighting.speed) of 8")
         printRow("Sleep after", "\(lighting.sleepSeconds) s")
         printRow("Deep sleep", "\(lighting.deepSleepMinutes) min")
         printRow("Key response", "\(lighting.debounceMilliseconds) ms")
     }
 
     private func printButtons(_ buttons: ButtonSettings) {
-        print("Buttons\(checksumWarning(buttons.checksumOK))")
+        printHeader("Buttons")
         for control in model.buttonLayout.controls {
-            let name = "\(control.slot)  \(control.name)".padding(toLength: 24, withPad: " ", startingAt: 0)
-            print("  \(name) \(buttons.binding(forSlot: control.slot)?.name ?? "?")")
+            printEntry(String(control.slot), control.name, buttons.binding(forSlot: control.slot)?.name ?? "unknown")
         }
     }
-
-    private func checksumWarning(_ isOK: Bool) -> String { isOK ? "" : "   [checksum mismatch]" }
 }

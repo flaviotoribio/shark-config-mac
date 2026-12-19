@@ -723,6 +723,8 @@ public final class MouseMonitor {
     private var overBluetooth: [ObjectIdentifier: MouseConnection] = [:]
     private var remote: [MouseConnection] = []
     private var ledger = BridgeLedger()
+    /// Reports arrive on the thread of their link, the tool asks on another
+    private let ledgerLock = NSLock()
 
     public init() {}
 
@@ -804,7 +806,7 @@ public final class MouseMonitor {
             guard let connection = found(mouse) else { return .refused }
             return .sent(connection.link.reconnect())
         case .events(let mouse, let after):
-            return onMain { ledger.events(from: mouse, after: after) }
+            return ledgerLock.withLock { ledger.events(from: mouse, after: after) }
         }
     }
 
@@ -941,7 +943,7 @@ public final class MouseMonitor {
 
     private func deliver(_ data: [UInt8], from connection: MouseConnection) {
         connection.logInput(data)
-        if let id = connection.bridgeID { ledger.record(data, from: id) }
+        if let id = connection.bridgeID { ledgerLock.withLock { ledger.record(data, from: id) } }
         guard let model = MouseEvent.modelID(data: data), let event = MouseEvent(data: data) else { return }
         connection.record(event)
         onEvent?(connection, model, event)

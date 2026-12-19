@@ -75,7 +75,7 @@ Limits:
 "/Applications/Shark Config.app/Contents/MacOS/sharkctl" read
 ```
 
-Use `help` to list the commands. For a shorter command, add `alias sharkctl='"/Applications/Shark Config.app/Contents/MacOS/sharkctl"'` to `~/.zshrc`.
+Use `help` to list the commands. Every line it prints is `label: value`, and a list is a label followed by indented `key: field, field` lines, so the output is easy to parse; notes and errors go to standard error. For a shorter command, add `alias sharkctl='"/Applications/Shark Config.app/Contents/MacOS/sharkctl"'` to `~/.zshrc`.
 
 With several mice connected, `list` shows them and `--mouse` picks one by its number or its ID. The ID stays the same between runs: over Bluetooth it follows the mouse, by cable or dongle the USB port.
 

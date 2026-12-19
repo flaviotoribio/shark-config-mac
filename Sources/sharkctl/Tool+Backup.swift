@@ -14,7 +14,9 @@ extension Tool {
             macros: contents.macros
         )
         try backup.data().write(to: URL(fileURLWithPath: path), options: .atomic)
-        print("Saved \(contents.profiles.count) profile(s) and \(contents.macros.count) macro(s) to \(path)")
+        printRow("Saved", path)
+        printRow("Profiles", String(contents.profiles.count))
+        printRow("Macros", String(contents.macros.count))
     }
 
     func restoreBackup(from path: String) throws {
@@ -22,7 +24,8 @@ extension Tool {
         let current = mouse.readEverything(for: model).profiles
         let plan = try backup.restorePlan(on: model, current: current, profileInUse: profile)
         try mouse.restore(plan, for: model)
-        print("Restored \(plan.writes.count) report(s) and \(plan.macros.count) macro report(s)")
-        if plan.gameMode != nil { print("Game Mode is a setting of the computer; restore it from the app.") }
+        printRow("Restored reports", String(plan.writes.count))
+        printRow("Restored macro reports", String(plan.macros.count))
+        if plan.gameMode != nil { printError("Game Mode is a setting of the computer; restore it from the app.") }
     }
 }

@@ -52,10 +52,10 @@ final class Device {
     static func printMice() throws {
         let monitor = MouseMonitor()
         let mice = try AppBridge.attachMice(to: monitor, waitingForAll: true)
-        if mice.isEmpty { return print("No mouse is connected.") }
+        if mice.isEmpty { return printError("No mouse is connected.") }
         for (index, mouse) in mice.enumerated() {
             let name = mouse.modelFromProductID?.displayName ?? mouse.name
-            print("\(index + 1)  \(mouse.details.shortID)  \(name) (\(mouse.transport.name))")
+            print(Output.row(String(index + 1), [mouse.details.shortID, name, mouse.transport.name].joined(separator: ", ")))
         }
     }
 
@@ -110,18 +110,19 @@ extension Device {
     func printBattery() {
         guard let battery = battery()?.connected(byCable: mouse.isWired) else { return printRow("Battery", "no report received") }
         let state = battery.isCharging ? "charging" : battery.isFull ? "fully charged" : "on battery"
-        printRow("Battery", "\(battery.percent)% (\(state))")
+        printRow("Battery", "\(battery.percent)%, \(state)")
     }
 
     func printBatteryAndModel() {
         printBattery()
         guard let id = reportedModelID else { return }
         let name = KnownModel.with(id: id).map { mouse.identify($0)?.displayName ?? $0.displayName } ?? "unknown"
-        printRow("Model", "\(name) (id \(hexString([id])))")
+        printRow("Model", name)
+        printRow("Model ID", hexString([id]))
     }
 
     func reconnect() throws {
         try mouse.reconnect()
-        print("Reconnected \(mouse.name).")
+        printRow("Reconnected", mouse.name)
     }
 }
