@@ -33,7 +33,8 @@ final class MouseModel: ObservableObject {
     /// Set when a mouse on its cable has gone a while without reporting its battery
     @Published private(set) var isBatterySilent = false
     @Published private(set) var deviceName = ""
-    @Published private(set) var isWired = true
+    @Published private(set) var transport = MouseTransport.cable
+    var isWired: Bool { transport == .cable }
     @Published private(set) var deviceDetails: DeviceDetails?
     /// Other Attack Shark devices plugged in besides the one in use
     @Published private(set) var otherDevices: [DeviceDetails] = []
@@ -73,8 +74,12 @@ final class MouseModel: ObservableObject {
     private var macrosSent: [Int: Macro] = [:]
 
     var canRefresh: Bool { mouse != nil && phase != .reading && baseModel != nil }
-    var canReconnect: Bool { mouse != nil && !isWriting && !isDemo }
+    var canReconnect: Bool { mouse != nil && !isWriting && !isDemo && transport != .bluetooth }
     var canWrite: Bool { mouse != nil && !isWriting && phase == .ready }
+    /// Whether the connection carries changes to this report. Bluetooth carries fewer
+    func canChange(_ key: ReportKey) -> Bool { mouse?.canWrite(key) ?? true }
+    /// For what rewrites whole profiles: a reset, or restoring a backup
+    var canRewrite: Bool { canWrite && ReportKey.allCases.allSatisfy(canChange) }
     private var activeProfile: Int { settings?.profiles?.current ?? 1 }
     private var readsButtons: Bool { knownModel?.readsButtons ?? true }
     /// Whether the mouse answered no read at all
@@ -92,7 +97,7 @@ final class MouseModel: ObservableObject {
     var macroFormat: MacroFormat { knownModel?.macroFormat ?? .standard }
 
     func canHoldMacro(slot: Int) -> Bool {
-        !isDemo && knownModel?.buttonLayout.macroNumber(forSlot: slot) != nil
+        !isDemo && canChange(.macro) && knownModel?.buttonLayout.macroNumber(forSlot: slot) != nil
     }
 
     var modelName: String {
@@ -140,6 +145,7 @@ final class MouseModel: ObservableObject {
         }
         do {
             try monitor.start()
+            monitor.startBluetooth()
         } catch {
             phase = .failed(error.localizedDescription)
         }
@@ -161,7 +167,7 @@ final class MouseModel: ObservableObject {
             }
         }
         unknownModelID = nil
-        knownModel = best?.wiredModel
+        knownModel = best?.modelFromProductID
         baseModel = knownModel
         chosenModel = nil
         identifiedModel = nil
@@ -173,7 +179,7 @@ final class MouseModel: ObservableObject {
             return
         }
         deviceName = best.name
-        isWired = best.isWired
+        transport = best.transport
         if knownModel != nil {
             refresh()
         } else {
@@ -183,7 +189,7 @@ final class MouseModel: ObservableObject {
     }
 
     private func identify(_ modelID: UInt8) {
-        guard mouse?.wiredModel == nil, knownModel?.id != modelID, unknownModelID != modelID else { return }
+        guard mouse?.modelFromProductID == nil, knownModel?.id != modelID, unknownModelID != modelID else { return }
         // An event may carry a byte that names no model; the model already known stands
         guard knownModel == nil || KnownModel.with(id: modelID) != nil else { return }
         knownModel = KnownModel.with(id: modelID)
@@ -504,7 +510,7 @@ final class MouseModel: ObservableObject {
         if let note = knownModel?.variantNote {
             lines.append("Variant: \(note), \(chosenModel == nil ? "recognized from its reports" : "chosen by the user")")
         }
-        lines.append("Connection: \(mouse == nil ? "none" : isWired ? "USB cable" : "2.4G dongle"), state: \(phase)")
+        lines.append("Connection: \(mouse == nil ? "none" : transport.name), state: \(phase)")
         lines.append("Firmware: \(firmware?.text ?? "unknown")")
         if let battery { lines.append(String(format: "Battery: %d%%, status 0x%02x", battery.percent, battery.status)) }
         if !assumed.isEmpty { lines.append("Not returned by the mouse: \(assumed.map(\.rawValue).sorted().joined(separator: ", "))") }
@@ -581,7 +587,7 @@ final class MouseModel: ObservableObject {
 
     /// Checks a backup file in full, then writes it into the mouse
     func restoreBackup() {
-        guard canWrite, let mouse, let model = knownModel else { return }
+        guard canRewrite, let mouse, let model = knownModel else { return }
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.json]
         panel.message = "Choose a backup saved from this mouse model."
@@ -645,7 +651,7 @@ final class MouseModel: ObservableObject {
 
     /// The firmware has no reset command; this writes the values a new mouse holds
     func resetProfile() {
-        guard canWrite,
+        guard canRewrite,
               let mouse,
               let model = knownModel,
               let raw,
@@ -664,7 +670,7 @@ final class MouseModel: ObservableObject {
     }
 
     func resetEverything() {
-        guard canWrite, let mouse, let model = knownModel else { return }
+        guard canRewrite, let mouse, let model = knownModel else { return }
         let confirmation = NSAlert()
         confirmation.alertStyle = .critical
         confirmation.messageText = "Reset the entire mouse to factory defaults?"

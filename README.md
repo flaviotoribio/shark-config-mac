@@ -35,7 +35,7 @@ The app is not signed with an Apple developer certificate, so macOS blocks it th
 - Device info for diagnostics: model, firmware, USB IDs and registry path of the mouse and dongle, copyable as text
 - Raw data: the settings reports exactly as the mouse sent them
 - Debug log (Help → Debug Logging, then Save Debug Log As…): the device details and every report exchanged with the mouse, for reporting how a model behaves
-- Works by USB cable and through the 2.4G dongle
+- Works by USB cable, through the 2.4G dongle and over Bluetooth (with fewer settings there)
 
 ## Supported mice
 
@@ -66,8 +66,9 @@ Some X3 and X6 units identify themselves as an R1. The app shows them as X3 and 
 Limits:
 
 - Through the dongle the mouse stops answering while it sleeps: move it and try again.
+- Over Bluetooth the app reads the profile in use and sets DPI, sensor options, buttons, lighting and power timers. The polling rate, profiles, macros, resets, restoring a backup and Reconnect need the cable or the dongle. Only a mouse already connected to this Mac is used; the app never scans for others. `sharkctl` does not use Bluetooth. Tested on the R1 only.
 - The X3 Pro works through its standard dongle only, not by cable, so its rates above 1000 Hz are not available.
-- The high-speed (4K/8K) receivers of the X3 Pro, X8 Pro and X11 Pro are not supported, nor are Bluetooth and firmware updates.
+- The high-speed (4K/8K) receivers of the X3 Pro, X8 Pro and X11 Pro are not supported, nor are firmware updates.
 
 ## Command-line tool
 

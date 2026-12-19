@@ -105,7 +105,7 @@ struct ContentView: View {
                             Label("Restore Backup…", systemImage: "clock.arrow.circlepath")
                         }
                         .help("Put the settings from a backup file back into the mouse")
-                        .disabled(!model.canWrite || model.isDemo)
+                        .disabled(!model.canRewrite || model.isDemo)
                     }
                 }
         }

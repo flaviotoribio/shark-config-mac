@@ -13,6 +13,7 @@ enum Simulation: String, CaseIterable, Identifiable {
     case variantUnknown = "variant-unknown"
     case variantX6 = "variant-x6"
     case dongle = "dongle"
+    case bluetooth = "bluetooth"
     case x3Pro = "x3-pro"
 
     var id: String { rawValue }
@@ -29,6 +30,7 @@ enum Simulation: String, CaseIterable, Identifiable {
         case .variantUnknown: "X3 with the R1's identifiers and no version marker"
         case .variantX6: "X6 with the R1's identifiers"
         case .dongle: "R1 through the dongle"
+        case .bluetooth: "R1 over Bluetooth"
         case .x3Pro: "X3 Pro through the dongle"
         }
     }
@@ -81,6 +83,10 @@ enum Simulation: String, CaseIterable, Identifiable {
         case .dongle:
             var behavior = Behavior(answers: SimulatedMouse.everyReport)
             behavior.isBehindDongle = true
+            return SimulatedMouse(model: model(3), behavior: behavior, reports: Sample.reports)
+        case .bluetooth:
+            var behavior = Behavior(answers: SimulatedMouse.everyReport)
+            behavior.isOnBluetooth = true
             return SimulatedMouse(model: model(3), behavior: behavior, reports: Sample.reports)
         case .x3Pro:
             var behavior = Behavior()

@@ -1,5 +1,17 @@
 import Foundation
 
+public enum MouseBluetooth {
+    /// The vendor ID these mice give over Bluetooth
+    public static let vendorID = 0x045e
+    static let settingsService = "FEE0"
+    /// Settings reports and requests are written here
+    static let writeCharacteristic = "FEE3"
+    /// Events and answers arrive here. Nothing sent is acted on until it is subscribed to
+    static let notifyCharacteristic = "FEE4"
+    static let deviceInformationService = "180A"
+    static let pnpIDCharacteristic = "2A50"
+}
+
 /// What every model has in common on USB
 public enum MouseUSB {
     public static let vendorID = 0x1d57

@@ -63,9 +63,24 @@ public enum MouseError: LocalizedError {
     }
 }
 
-/// What carries reports to one mouse and back: its USB interface, or a simulated mouse
+/// How a mouse reaches the computer
+public enum MouseTransport: Sendable {
+    case cable, dongle, bluetooth
+
+    public var name: String {
+        switch self {
+        case .cable: "USB cable"
+        case .dongle: "2.4G dongle"
+        case .bluetooth: "Bluetooth"
+        }
+    }
+}
+
+/// What carries reports to one mouse and back: its USB interface, its Bluetooth connection,
+/// or a simulated mouse
 protocol MouseLink: AnyObject {
     var productID: Int { get }
+    var transport: MouseTransport { get }
     var name: String { get }
     var details: DeviceDetails { get }
     /// Scales every wait in an exchange; 1 for a real mouse
@@ -73,6 +88,13 @@ protocol MouseLink: AnyObject {
     func setFeature(_ report: [UInt8]) -> IOReturn
     func getFeature(_ id: UInt8, length: Int) -> (result: IOReturn, report: [UInt8])
     func reconnect() -> IOReturn
+    /// Over Bluetooth: sends a request and returns the notification that answers it
+    func query(_ request: [UInt8]) -> [UInt8]?
+}
+
+extension MouseLink {
+    var transport: MouseTransport { productID == MouseUSB.dongleProductID ? .dongle : .cable }
+    func query(_ request: [UInt8]) -> [UInt8]? { nil }
 }
 
 final class USBLink: MouseLink {
@@ -142,7 +164,13 @@ public final class MouseConnection: @unchecked Sendable {
         queue = DispatchQueue(label: "mouse.hid.\(productID)")
     }
 
-    public var isWired: Bool { productID != MouseUSB.dongleProductID }
+    public var transport: MouseTransport { link.transport }
+    public var isWired: Bool { transport == .cable }
+
+    /// Whether this connection can carry a change to the report. Bluetooth takes fewer
+    public func canWrite(_ key: ReportKey) -> Bool {
+        transport != .bluetooth || BluetoothFrame.writableReports.contains(key)
+    }
 
     public var details: DeviceDetails { link.details }
 
@@ -152,7 +180,7 @@ public final class MouseConnection: @unchecked Sendable {
         settings?.version ?? (isWired ? FirmwareVersion(deviceRelease: details.deviceRelease) : nil)
     }
     /// Names this device in the debug log
-    var tag: String { String(format: "%04x", productID) }
+    var tag: String { transport == .bluetooth ? "bt" : String(format: "%04x", productID) }
 
     private func pause(_ microseconds: Int) {
         let scaled = Double(microseconds) * link.timeScale
@@ -165,9 +193,11 @@ public final class MouseConnection: @unchecked Sendable {
         let result = link.reconnect()
         guard result == kIOReturnSuccess else { throw MouseError.reconnectFailed(result) }
     }
-    /// Known from the product ID when wired. Behind the dongle the model is
+    /// Known from the product ID by cable and over Bluetooth. Behind the dongle the model is
     /// only known once a status report arrives
-    public var wiredModel: KnownModel? { KnownModel.with(wiredProductID: productID) }
+    public var modelFromProductID: KnownModel? {
+        transport == .bluetooth ? KnownModel.with(bluetoothProductID: productID) : KnownModel.with(wiredProductID: productID)
+    }
 
     /// The profile the mouse is using, or 1 for a mouse without profiles
     public func activeProfile() -> Int {
@@ -188,7 +218,8 @@ public final class MouseConnection: @unchecked Sendable {
                 let marked = version.map(base.refined(byVersionReport:))
                 return marked == nil || marked == base || marked == byButtons ? byButtons : nil
             }
-            guard let report = version else { return nil }
+            // Over Bluetooth the version arrives without the bytes that mark a variant
+            guard let report = version, transport != .bluetooth else { return nil }
             let recognized = base.recognized(byVersionReport: report)
             guard recognized != base else { return base }
             // Taking a mouse for another model changes how it is written to, so one reply is not enough
@@ -205,7 +236,8 @@ public final class MouseConnection: @unchecked Sendable {
     /// The mouse's own profiles, so that nothing changes. Only a mouse that never reported
     /// any is named a single profile
     private func writePreamble() throws {
-        guard needsPreamble else { return }
+        // Over Bluetooth the mouse's profiles are not known, and it is never told it has one
+        guard needsPreamble, canWrite(.profiles) else { return }
         if !unanswered.contains(.profiles) { _ = attempt(.profiles, tracking: false) }
         let profiles = lastProfiles ?? ProfileSettings(current: 1, count: 1)
         if let report = profiles.writeReport { try write(report) }
@@ -340,7 +372,9 @@ public final class MouseConnection: @unchecked Sendable {
         isSame: (([UInt8], [UInt8]) -> Bool)? = nil
     ) throws -> [UInt8] {
         let spec = ReadSpec.spec(for: key)
-        guard MouseConnection.settingsReports.contains(spec.id) else { throw MouseError.writeNotAllowed(report: spec.id) }
+        guard MouseConnection.settingsReports.contains(spec.id), canWrite(key) else {
+            throw MouseError.writeNotAllowed(report: spec.id)
+        }
         // A report that would fail its own check is a bug in this app, not
         // something to try on the mouse
         guard report.first == spec.id, spec.isPlausible(report) else { throw MouseError.malformed(report: spec.id) }
@@ -425,6 +459,7 @@ public final class MouseConnection: @unchecked Sendable {
     /// mouse's status reply has to accept it
     public func apply(macro reports: [[UInt8]], format: MacroFormat) throws {
         let id = ReadSpec.macro.id
+        guard canWrite(.macro) else { throw MouseError.writeNotAllowed(report: id) }
         guard !reports.isEmpty, reports.allSatisfy({ $0.first == id && $0.count == Int($0[1]) }) else {
             throw MouseError.malformed(report: id)
         }
@@ -507,6 +542,7 @@ public final class MouseConnection: @unchecked Sendable {
     /// Switches profile or changes how many there are, then reads the result back
     @discardableResult
     public func apply(_ profiles: ProfileSettings) throws -> [UInt8] {
+        guard canWrite(.profiles) else { throw MouseError.writeNotAllowed(report: ReadSpec.profiles.id) }
         guard let report = profiles.writeReport else { throw MouseError.malformed(report: ReadSpec.profiles.id) }
         return try queue.sync {
             try write(report)
@@ -531,6 +567,7 @@ public final class MouseConnection: @unchecked Sendable {
     /// the radio and is sometimes lost or answered late, so the whole
     /// exchange is retried a few times before giving up
     private func read(_ spec: ReadSpec, profile: Int = 1) throws -> [UInt8] {
+        if transport == .bluetooth { return try readOverBluetooth(spec, profile: profile) }
         let attempts = 4
         // By cable no request is lost, so a mouse that ignores two in a row will not answer
         let unacknowledgedLimit = isWired ? 2 : attempts
@@ -566,6 +603,38 @@ public final class MouseConnection: @unchecked Sendable {
     }
 }
 
+extension MouseConnection {
+    /// Over Bluetooth the mouse returns its version, and the settings of the profile in use
+    /// in one block. It says nothing of its profiles or macros there
+    fileprivate func readOverBluetooth(_ spec: ReadSpec, profile: Int) throws -> [UInt8] {
+        let attempts = 3
+        let request: [UInt8]
+        switch spec.key {
+        case .version: request = BluetoothFrame.versionRequest
+        case .polling, .lighting, .dpi, .buttons: request = BluetoothFrame.settingsRequest
+        case .combined, .profiles, .macro: throw MouseError.notAcknowledged(report: spec.id)
+        }
+        for _ in 0..<attempts {
+            if let answer = ask(request) {
+                let report = spec.key == .version
+                    ? BluetoothFrame.versionReport(from: answer)
+                    : BluetoothFrame.reports(fromSettings: answer, profile: profile)[spec.key]
+                if let report { return report }
+            }
+            pause(150_000)
+        }
+        throw MouseError.notAcknowledged(report: spec.id)
+    }
+
+    private func ask(_ request: [UInt8]) -> [UInt8]? {
+        precondition(BluetoothFrame.requests.contains(request), "Request not on the allowlist")
+        DebugLog.shared.traffic("SET", device: tag, request, result: kIOReturnSuccess)
+        let answer = link.query(request)
+        DebugLog.shared.traffic("GET", device: tag, answer ?? [request[0]], result: answer == nil ? kIOReturnTimeout : kIOReturnSuccess)
+        return answer
+    }
+}
+
 /// Watches for mice and dongles being plugged in and removed, and delivers their
 /// events (battery, DPI stage changes). Callbacks arrive on the main thread
 public final class MouseMonitor {
@@ -577,12 +646,46 @@ public final class MouseMonitor {
     private let manager = IOHIDManagerCreate(kCFAllocatorDefault, IOOptionBits(kIOHIDOptionsTypeNone))
     private var connections: [IOHIDDevice: MouseConnection] = [:]
     private var simulated: [MouseConnection] = []
+    private let bluetooth = BluetoothWatcher()
+    private var overBluetooth: [ObjectIdentifier: MouseConnection] = [:]
 
     public init() {}
 
-    /// Mice currently plugged in, wired ones first
+    /// Mice currently connected: by cable first, then over Bluetooth. The dongle comes last,
+    /// since it stays plugged in while the mouse is on Bluetooth
     public var connected: [MouseConnection] {
-        (simulated + connections.values).sorted { $0.isWired && !$1.isWired }
+        let order: [MouseTransport] = [.cable, .bluetooth, .dongle]
+        return (simulated + connections.values + overBluetooth.values).sorted {
+            order.firstIndex(of: $0.transport)! < order.firstIndex(of: $1.transport)!
+        }
+    }
+
+    /// Also watches for mice connected over Bluetooth. macOS asks the user to allow Bluetooth
+    /// the first time, and ends a program that was not built to ask
+    public func startBluetooth() {
+        bluetooth.onFound = { [weak self] link in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                let connection = MouseConnection(link: link)
+                self.overBluetooth[ObjectIdentifier(link)] = connection
+                DebugLog.shared.note("[\(connection.tag)] connected: \(connection.name)")
+                self.onConnect?(connection)
+            }
+        }
+        bluetooth.onLost = { [weak self] link in
+            DispatchQueue.main.async {
+                guard let self, let connection = self.overBluetooth.removeValue(forKey: ObjectIdentifier(link)) else { return }
+                DebugLog.shared.note("[\(connection.tag)] disconnected")
+                self.onDisconnect?(connection)
+            }
+        }
+        bluetooth.onInput = { [weak self] link, bytes in
+            DispatchQueue.main.async {
+                guard let self, let connection = self.overBluetooth[ObjectIdentifier(link)] else { return }
+                self.deliver(bytes, from: connection)
+            }
+        }
+        bluetooth.start()
     }
 
     /// Plugs in a simulated mouse, which then behaves like one found by `start`

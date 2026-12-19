@@ -17,6 +17,8 @@ public final class SimulatedMouse: MouseLink, @unchecked Sendable {
         /// as on variants
         public var needsPreamble = false
         public var isBehindDongle = false
+        /// A mouse on Bluetooth has no feature reports: it takes requests and whole reports
+        public var isOnBluetooth = false
         /// The reports whose first two requests go unanswered
         public var slowToAnswer: Set<ReportKey> = []
         /// 0 makes every exchange instant, for unit tests
@@ -32,6 +34,7 @@ public final class SimulatedMouse: MouseLink, @unchecked Sendable {
     public let model: KnownModel
     public let productID: Int
     public let name: String
+    let transport: MouseTransport
     private let lock = NSLock()
     private var behavior: Behavior
     private var isAsleepNow = false
@@ -55,8 +58,13 @@ public final class SimulatedMouse: MouseLink, @unchecked Sendable {
         self.model = model
         self.behavior = behavior
         version = versionReport
-        productID = behavior.isBehindDongle ? MouseUSB.dongleProductID : model.wiredProductID
-        name = behavior.isBehindDongle ? "2.4G dongle (simulated)" : "\(model.name) (simulated)"
+        transport = behavior.isOnBluetooth ? .bluetooth : behavior.isBehindDongle ? .dongle : .cable
+        switch transport {
+        case .cable: productID = model.wiredProductID
+        case .dongle: productID = MouseUSB.dongleProductID
+        case .bluetooth: productID = model.bluetoothProductID
+        }
+        name = transport == .dongle ? "2.4G dongle (simulated)" : "\(model.name) (simulated)"
         for profile in 1...ProfileSettings.maximumCount {
             var own = RawReports()
             for spec in ReadSpec.settings {
@@ -93,9 +101,9 @@ public final class SimulatedMouse: MouseLink, @unchecked Sendable {
         DeviceDetails(
             productName: name,
             manufacturer: "Simulated",
-            vendorID: MouseUSB.vendorID,
+            vendorID: transport == .bluetooth ? MouseBluetooth.vendorID : MouseUSB.vendorID,
             productID: productID,
-            transport: "USB",
+            transport: transport == .bluetooth ? "Bluetooth" : "USB",
             usagePage: MouseUSB.configUsagePage,
             usage: MouseUSB.configUsage
         )
@@ -141,6 +149,9 @@ public final class SimulatedMouse: MouseLink, @unchecked Sendable {
                 granted = nil
                 return nil
             }
+            if behavior.isOnBluetooth, !BluetoothFrame.writableReports.contains(where: { ReadSpec.spec(for: $0).id == id }) {
+                return nil
+            }
             if id == MouseUSB.handshakeReport {
                 let key = ReportKey.allCases.first { ReadSpec.spec(for: $0).id == report[1] }
                 if let key, behavior.slowToAnswer.contains(key), ignoredRequests[key, default: 0] < 2 {
@@ -170,7 +181,27 @@ public final class SimulatedMouse: MouseLink, @unchecked Sendable {
         stored[Int(report[2])]?[spec.key] = report
     }
 
+    func query(_ request: [UInt8]) -> [UInt8]? {
+        lock.withLock {
+            guard behavior.isOnBluetooth, !isAsleepNow else { return nil }
+            switch request {
+            case BluetoothFrame.versionRequest:
+                return [request[0], version[2], version[3]]
+            case BluetoothFrame.settingsRequest:
+                guard let held = stored[profiles.current] else { return nil }
+                let combined = Self.combined(from: held, profile: profiles.current)
+                return [request[0]] + combined[3..<Self.bluetoothBlockEnd]
+            default:
+                return nil
+            }
+        }
+    }
+
+    /// The block sent over Bluetooth stops after the low byte of the buttons' checksum
+    private static let bluetoothBlockEnd = 120
+
     func getFeature(_ id: UInt8, length: Int) -> (result: IOReturn, report: [UInt8]) {
+        guard !behavior.isOnBluetooth else { return (kIOReturnUnsupported, []) }
         var answer = [UInt8](repeating: 0, count: length)
         answer[0] = id
         lock.withLock {

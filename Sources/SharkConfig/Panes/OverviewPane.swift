@@ -63,7 +63,7 @@ struct OverviewPane: View {
             LabeledContent("Firmware", value: model.firmware?.text ?? "Unknown")
             if !model.isSilent { AssumedWarning(keys: [.polling]) }
             if let polling = settings.polling {
-                if model.isDemo {
+                if model.isDemo || !model.canChange(.polling) {
                     LabeledContent("Polling Rate", value: polling.hertz.map { "\($0) Hz" } ?? "Unknown")
                 } else {
                     RatePicker(
@@ -107,7 +107,10 @@ struct OverviewPane: View {
         } header: {
             Text("At a Glance")
         } footer: {
-            if !model.isWired, settings.polling?.scheme.rates.contains(where: { $0 > 1000 }) == true {
+            if !model.canChange(.polling) {
+                Text("Over Bluetooth the app sets DPI, sensor options, buttons, lighting and power timers. The polling rate, "
+                    + "profiles, macros, resets and restoring a backup need the cable or the 2.4G dongle.")
+            } else if !model.isWired, settings.polling?.scheme.rates.contains(where: { $0 > 1000 }) == true {
                 Text("Rates above 1000 Hz are offered when the mouse is connected by cable.")
             } else if settings.polling?.scheme.rates.contains(where: { $0 > 1000 }) == true
                 || settings.polling?.scheme.receiverRates.isEmpty == false {
@@ -141,7 +144,7 @@ struct OverviewPane: View {
                         Button("Reset Profile \(settings.profiles?.current ?? 1)…") { model.resetProfile() }
                         Button("Reset Entire Mouse…") { model.resetEverything() }
                     }
-                    .disabled(!model.canWrite)
+                    .disabled(!model.canRewrite)
                 }
             }
         }
@@ -160,7 +163,11 @@ struct OverviewPane: View {
 
     private var connectionText: String {
         if model.isDemo { return "Demo data, no mouse connected" }
-        return model.isWired ? "Connected by USB cable" : "Connected through the 2.4G dongle"
+        switch model.transport {
+        case .cable: return "Connected by USB cable"
+        case .dongle: return "Connected through the 2.4G dongle"
+        case .bluetooth: return "Connected over Bluetooth"
+        }
     }
 
     private func batteryStatus(_ battery: Battery) -> String {

@@ -45,7 +45,7 @@ struct SharkConfigApp: App {
                     .disabled(model.raw == nil)
                 Button("Restore Backup…") { model.restoreBackup() }
                     .keyboardShortcut("o")
-                    .disabled(!model.canWrite || model.isDemo)
+                    .disabled(!model.canRewrite || model.isDemo)
             }
             if Self.simulation != nil {
                 CommandMenu("Simulate") {
@@ -71,9 +71,9 @@ struct SharkConfigApp: App {
                     .disabled(!model.canReconnect)
                 Divider()
                 Button("Reset Profile to Factory Defaults…") { model.resetProfile() }
-                    .disabled(!model.canWrite || model.isDemo)
+                    .disabled(!model.canRewrite || model.isDemo)
                 Button("Reset Entire Mouse to Factory Defaults…") { model.resetEverything() }
-                    .disabled(!model.canWrite || model.isDemo)
+                    .disabled(!model.canRewrite || model.isDemo)
                 Divider()
                 Toggle(
                     "Game Mode (No Pointer Acceleration)",

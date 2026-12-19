@@ -8,6 +8,8 @@ public struct KnownModel: Equatable, Sendable {
     public let slot: Int
     public let name: String
     public let wiredProductID: Int
+    /// The product ID the model gives over Bluetooth, next to Bluetooth's own vendor ID
+    public let bluetoothProductID: Int
     public let dpiEncoding: DPIEncoding
     public let polling: PollingScheme
     public let sensorLayout: SensorLayout
@@ -39,7 +41,7 @@ public struct KnownModel: Equatable, Sendable {
     public var isVariant: Bool { versionMarker != nil }
     /// For a variant: the model its identifiers name
     public var identifiesAs: KnownModel? {
-        isVariant ? KnownModel.all.first { $0.id == id && $0.wiredProductID == wiredProductID } : nil
+        isVariant ? KnownModel.with(wiredProductID: wiredProductID) : nil
     }
     /// A line for reports meant for debugging, saying a variant is not the model of that name in the table
     public var variantNote: String? {
@@ -87,8 +89,10 @@ public struct KnownModel: Equatable, Sendable {
         lighting: Bool = false,
         sleepStep: Int = 30,
         marker: UInt8? = nil,
-        returnsButtons: Bool = false
+        returnsButtons: Bool = false,
+        bluetooth: Int? = nil
     ) {
+        bluetoothProductID = bluetooth ?? Int(id)
         self.returnsButtons = returnsButtons
         self.id = id
         self.slot = slot
@@ -111,7 +115,7 @@ public struct KnownModel: Equatable, Sendable {
     public static let all: [KnownModel] = [
         KnownModel(0x85,  1, "X6",      0x2055, .linear(520), sensor: .plainWithMotionSync, tenths: true, lighting: true),
         KnownModel(0x4d,  2, "X3",      0x201b, .linear(520), sensor: .plainWithMotionSync, tenths: true),
-        KnownModel(0x10,  3, "R1",      0xfa61, .table(280), tenths: true, lighting: true),
+        KnownModel(0x10,  3, "R1",      0xfa61, .table(280), tenths: true, lighting: true, bluetooth: 0x40),
         KnownModel(0x55,  4, "X11",     0xfa55, .table(320), lighting: true),
         KnownModel(0x4e,  5, "X3 Max",  0x201c, .linearExtended(720, above: 600), sensor: .packed, liftOff: fromPointSevenMillimeters),
         KnownModel(0xb1,  6, "X1",      0x2111, .linearExtended(660, above: 520), sensor: .packed, liftOff: oneOrTwoMillimeters),
@@ -125,15 +129,15 @@ public struct KnownModel: Equatable, Sendable {
         KnownModel(0x04, 14, "G3",      0x2122, .table(350, tripled: true)),
         KnownModel(0x0e, 15, "G3 Pro",  0x212c, .table(350, tripled: true)),
         KnownModel(0xe5, 16, "V3 Pro",  0x2155, .table(350, tripled: true)),
-        KnownModel(0x24, 17, "V6",      0x2224, .table(350, tripled: true)),
+        KnownModel(0x24, 17, "V6",      0x2224, .table(350, tripled: true), bluetooth: 0x224),
         KnownModel(0xea, 18, "V3",      0x215a, .table(350, tripled: true)),
     ]
 
     /// Units that carry the R1's identifiers and otherwise work like the model in the same slot
     // swift-format-ignore
     public static let variants: [KnownModel] = [
-        KnownModel(0x10, 1, "X6", 0xfa61, .linear(520), sensor: .plainWithMotionSync, tenths: true, lighting: true, marker: 0x81),
-        KnownModel(0x10, 2, "X3", 0xfa61, .linear(520), sensor: .separate, liftOff: oneOrTwoMillimeters, tenths: true, marker: 0x80, returnsButtons: true),
+        KnownModel(0x10, 1, "X6", 0xfa61, .linear(520), sensor: .plainWithMotionSync, tenths: true, lighting: true, marker: 0x81, bluetooth: 0x40),
+        KnownModel(0x10, 2, "X3", 0xfa61, .linear(520), sensor: .separate, liftOff: oneOrTwoMillimeters, tenths: true, marker: 0x80, returnsButtons: true, bluetooth: 0x40),
     ]
 
     /// For a write that is read back: tells whether two reports hold the same settings even
@@ -187,4 +191,5 @@ public struct KnownModel: Equatable, Sendable {
 
     public static func with(id: UInt8) -> KnownModel? { all.first { $0.id == id } }
     public static func with(wiredProductID: Int) -> KnownModel? { all.first { $0.wiredProductID == wiredProductID } }
+    public static func with(bluetoothProductID: Int) -> KnownModel? { all.first { $0.bluetoothProductID == bluetoothProductID } }
 }

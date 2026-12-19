@@ -48,7 +48,7 @@ final class Device {
     }
 
     private func baseModel() throws -> KnownModel {
-        if let model = mouse.wiredModel { return model }
+        if let model = mouse.modelFromProductID { return model }
         wait(upTo: 6) { status.modelID != nil }
         guard let id = status.modelID else { throw ToolError.noMouseBehindDongle }
         guard let model = KnownModel.with(id: id) else { throw ToolError.unknownModel(id) }

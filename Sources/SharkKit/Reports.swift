@@ -121,6 +121,19 @@ enum CombinedReport {
         }
         return parts
     }
+
+    /// Where a combined report ends with the low byte of the buttons' checksum, puts the high
+    /// byte after it. A low byte that does not match is left for `parts` to reject
+    static func completingButtonChecksum(in combined: [UInt8]) -> [UInt8] {
+        guard let (spec, start, padding) = starts.last, let checksumIndex = spec.checksumIndex else { return combined }
+        let low = start + checksumIndex - Checksum.firstSummedIndex + padding
+        guard combined.count > low + 1 else { return combined }
+        let sum = combined[start..<low].reduce(0) { $0 &+ UInt16($1) }
+        guard UInt8(sum & 0xff) == combined[low] else { return combined }
+        var completed = combined
+        completed[low + 1] = UInt8(sum >> 8)
+        return completed
+    }
 }
 
 public struct FirmwareVersion: Equatable, Sendable {
