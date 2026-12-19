@@ -111,7 +111,7 @@ final class BridgeTests: XCTestCase {
         var order: [String] = []
         let lock = NSLock()
 
-        _ = app.answer(.hold(mouse: id))
+        while app.answer(.hold(mouse: id, holder: "tool")) == .busy { usleep(1_000) }
         DispatchQueue.global().async {
             _ = connection.readReport(.dpi)
             lock.withLock { order.append("app") }
@@ -119,10 +119,55 @@ final class BridgeTests: XCTestCase {
         }
         Thread.sleep(forTimeInterval: 0.05)
         lock.withLock { order.append("tool") }
-        _ = app.answer(.release(mouse: id))
+        _ = app.answer(.release(mouse: id, holder: "tool"))
         wait(for: [appHasRead], timeout: 2)
 
         XCTAssertEqual(order, ["tool", "app"])
+    }
+
+    func testSecondToolWaitsItsTurnWithoutEndingTheFirstOnesExchange() throws {
+        let (app, _) = bridge(to: mouse(onBluetooth: false))
+        let id = try XCTUnwrap(app.connected.first?.bridgeID)
+        while app.answer(.hold(mouse: id, holder: "first")) == .busy { usleep(1_000) }
+
+        let whileHeld = [app.answer(.hold(mouse: id, holder: "second")), app.answer(.hold(mouse: id, holder: "first"))]
+        _ = app.answer(.release(mouse: id, holder: "second"))
+        let afterAStrangersRelease = app.answer(.hold(mouse: id, holder: "second"))
+        _ = app.answer(.release(mouse: id, holder: "first"))
+        var afterRelease = app.answer(.hold(mouse: id, holder: "second"))
+        while afterRelease == .busy { usleep(1_000); afterRelease = app.answer(.hold(mouse: id, holder: "second")) }
+
+        XCTAssertEqual(whileHeld, [.busy, .sent(0)])
+        XCTAssertEqual(afterAStrangersRelease, .busy)
+        XCTAssertEqual(afterRelease, .sent(0))
+    }
+
+    func testTwoToolsChangingOneMouseAtOnceBothSucceed() throws {
+        let simulated = mouse(onBluetooth: false)
+        let app = MouseMonitor()
+        app.attach(simulated)
+        guard case .mice(let mice, _) = app.answer(.mice) else { return XCTFail("no mice") }
+        let tools = (0..<2).map { _ in MouseMonitor() }
+        tools.forEach { $0.attach(remote: mice, through: { app.answer($0) }, timeScale: 0) }
+        let connections = try tools.map { try XCTUnwrap($0.connected.first) }
+        var report = Captured.dpi
+        report[24] = 0x02
+        Checksum.write(into: &report, at: 50)
+        let done = expectation(description: "both tools")
+        done.expectedFulfillmentCount = 2
+        let failures = NSLock()
+        var failed = 0
+
+        for connection in connections {
+            DispatchQueue.global().async {
+                for _ in 0..<20 where (try? connection.apply(report, as: .dpi)) == nil { failures.withLock { failed += 1 } }
+                done.fulfill()
+            }
+        }
+        wait(for: [done], timeout: 10)
+
+        XCTAssertEqual(failed, 0)
+        XCTAssertEqual(simulated.report(.dpi), report)
     }
 
     func testToolThatJustArrivedIsNotHandedAnOlderStatusReply() {
@@ -142,8 +187,8 @@ final class BridgeTests: XCTestCase {
     func testMessagesSurviveTheirEncoding() throws {
         let simulated = mouse()
         let (app, _) = bridge(to: simulated)
-        let requests: [BridgeRequest] = [.mice, .send(mouse: "a", report: [4, 56]), .query(mouse: "a", request: [0xa0]), .events(mouse: "a", after: nil)]
-        let replies: [BridgeReply] = [app.answer(.mice), .sent(0), .answer(nil), .answer([1]), .events([[1, 2]], latest: 3), .refused]
+        let requests: [BridgeRequest] = [.mice, .hold(mouse: "a", holder: "b"), .get(mouse: "a", id: 4, length: 56), .send(mouse: "a", report: [4, 56]), .query(mouse: "a", request: [0xa0]), .events(mouse: "a", after: nil)]
+        let replies: [BridgeReply] = [app.answer(.mice), .sent(0), .answer(nil), .answer([1]), .events([[1, 2]], latest: 3), .got(0, [4]), .busy, .refused]
 
         let decodedRequests = try requests.map { try JSONDecoder().decode(BridgeRequest.self, from: JSONEncoder().encode($0)) }
         let decodedReplies = try replies.map { try JSONDecoder().decode(BridgeReply.self, from: JSONEncoder().encode($0)) }

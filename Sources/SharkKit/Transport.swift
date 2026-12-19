@@ -197,28 +197,55 @@ public final class MouseConnection: @unchecked Sendable {
         }
     }
 
-    private let leaseLock = NSLock()
-    private var lease: DispatchSemaphore?
-    /// A tool that stopped without a word gives the mouse back after this long
-    private static let leaseLimit: TimeInterval = 10
-
-    /// Keeps this app's own exchanges off the mouse while the command-line tool has one going.
-    /// Returns once the mouse is free
-    func beginLease() {
-        endLease()
-        let started = DispatchSemaphore(value: 0)
+    /// The mouse lent to one run of the command-line tool for an exchange
+    private struct Lease {
+        let holder: String
         let ended = DispatchSemaphore(value: 0)
-        leaseLock.withLock { lease = ended }
-        queue.async {
-            started.signal()
-            _ = ended.wait(timeout: .now() + Self.leaseLimit)
-        }
-        started.wait()
+        var hasStarted = false
     }
 
-    func endLease() {
+    private let leaseLock = NSLock()
+    private var lease: Lease?
+    private var leaseUsedAt = Date()
+    /// A tool that stopped without a word gives the mouse back this long after it last used it
+    private static let leaseIdleLimit: TimeInterval = 3
+
+    var isLent: Bool { leaseLock.withLock { lease != nil } }
+
+    /// Called for everything the holder sends the mouse, which keeps its turn alive
+    func keepLease() {
+        leaseLock.withLock { leaseUsedAt = Date() }
+    }
+
+    /// Lends the mouse to `holder`, keeping this app's own exchanges and other holders off it.
+    /// False while someone else still has it: the holder asks again. Never waits, so one tool
+    /// cannot hold up the answers to another
+    func lease(to holder: String) -> Bool {
         leaseLock.withLock {
-            lease?.signal()
+            if let lease { return lease.holder == holder && lease.hasStarted }
+            let new = Lease(holder: holder)
+            lease = new
+            leaseUsedAt = Date()
+            queue.async { [self] in
+                leaseLock.withLock {
+                    if lease?.ended === new.ended { lease?.hasStarted = true }
+                    leaseUsedAt = Date()
+                }
+                while new.ended.wait(timeout: .now() + 0.1) == .timedOut {
+                    if leaseLock.withLock({ Date().timeIntervalSince(leaseUsedAt) }) > Self.leaseIdleLimit { break }
+                }
+                leaseLock.withLock {
+                    if lease?.ended === new.ended { lease = nil }
+                }
+            }
+            return false
+        }
+    }
+
+    func endLease(of holder: String) {
+        leaseLock.withLock {
+            guard lease?.holder == holder else { return }
+            lease?.ended.signal()
             lease = nil
         }
     }
@@ -740,32 +767,38 @@ public final class MouseMonitor {
     /// Answers the command-line tool, which reaches every mouse through the app. It may send
     /// them only what this app itself sends
     public func answer(_ request: BridgeRequest) -> BridgeReply {
+        activity.withLock { lastRequest = Date() }
         func found(_ id: String) -> MouseConnection? {
             onMain { connected.first { $0.bridgeID == id } }
+        }
+        /// For what goes to the mouse itself, which keeps the sender's turn alive
+        func used(_ id: String) -> MouseConnection? {
+            let connection = found(id)
+            connection?.keepLease()
+            return connection
         }
 
         switch request {
         case .mice:
             return onMain { .mice(connected.compactMap(BridgeMouse.init), isSettled: isSettled) }
-        case .hold(let mouse):
+        case .hold(let mouse, let holder):
             guard let connection = found(mouse) else { return .refused }
-            connection.beginLease()
-            return .sent(kIOReturnSuccess)
-        case .release(let mouse):
+            return connection.lease(to: holder) ? .sent(kIOReturnSuccess) : .busy
+        case .release(let mouse, let holder):
             guard let connection = found(mouse) else { return .refused }
-            connection.endLease()
+            connection.endLease(of: holder)
             return .sent(kIOReturnSuccess)
         case .send(let mouse, let report):
-            guard let connection = found(mouse) else { return .refused }
+            guard let connection = used(mouse) else { return .refused }
             let isAllowed = connection.transport == .bluetooth ? BluetoothFrame.isWritable(report) : MouseConnection.maySend(report)
             return isAllowed ? .sent(connection.link.setFeature(report)) : .refused
         case .get(let mouse, let id, let length):
-            guard let connection = found(mouse), connection.transport != .bluetooth,
+            guard let connection = used(mouse), connection.transport != .bluetooth,
                   MouseConnection.mayRead(id), (1...Self.largestReport).contains(length) else { return .refused }
             let (result, report) = connection.link.getFeature(id, length: length)
             return .got(result, report)
         case .query(let mouse, let request):
-            guard let connection = found(mouse), BluetoothFrame.requests.contains(request) else { return .refused }
+            guard let connection = used(mouse), BluetoothFrame.requests.contains(request) else { return .refused }
             return .answer(connection.link.query(request))
         case .reconnect(let mouse):
             guard let connection = found(mouse) else { return .refused }
@@ -774,6 +807,15 @@ public final class MouseMonitor {
             return onMain { ledger.events(from: mouse, after: after) }
         }
     }
+
+    private let activity = NSLock()
+    private var lastRequest = Date()
+
+    /// How long ago the command-line tool last asked for anything
+    public var idleTime: TimeInterval { activity.withLock { Date().timeIntervalSince(lastRequest) } }
+
+    /// Whether the tool is in the middle of an exchange with one of the mice
+    public var isLent: Bool { connected.contains(where: \.isLent) }
 
     private static let largestReport = 256
     /// Devices already plugged in are announced a moment after the watch starts

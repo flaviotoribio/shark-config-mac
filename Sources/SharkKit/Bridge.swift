@@ -6,9 +6,10 @@ import IOKit
 /// use Bluetooth
 public enum BridgeRequest: Codable, Equatable {
     case mice
-    /// Around each exchange, so that the app's own wait until it is over
-    case hold(mouse: String)
-    case release(mouse: String)
+    /// Around each exchange, so that the app's own and those of other runs of the tool wait
+    /// until it is over. `holder` names the run
+    case hold(mouse: String, holder: String)
+    case release(mouse: String, holder: String)
     case send(mouse: String, report: [UInt8])
     case get(mouse: String, id: UInt8, length: Int)
     case reconnect(mouse: String)
@@ -24,6 +25,8 @@ public enum BridgeReply: Codable, Equatable {
     case got(Int32, [UInt8])
     case answer([UInt8]?)
     case events([[UInt8]], latest: Int)
+    /// Someone else has the mouse for now; ask again
+    case busy
     case refused
 }
 
@@ -95,7 +98,11 @@ final class RemoteLink: MouseLink {
     private var latest: Int?
     private var timer: Timer?
 
+    private let holder = UUID().uuidString
+
     private static let collectInterval: TimeInterval = 0.05
+    private static let holdTimeout: TimeInterval = 30
+    private static let holdRetry: useconds_t = 5_000
 
     init(mouse: BridgeMouse, channel: @escaping BridgeChannel, timeScale: Double = 1) {
         id = mouse.id
@@ -124,9 +131,15 @@ final class RemoteLink: MouseLink {
         return result
     }
 
-    func beginExchange() { _ = channel(.hold(mouse: id)) }
+    /// Waits for the mouse to be free. What it sent meanwhile is collected first, so that an
+    /// older status reply is not taken for the answer to a write that follows
+    func beginExchange() {
+        let deadline = Date().addingTimeInterval(Self.holdTimeout)
+        while channel(.hold(mouse: id, holder: holder)) == .busy, Date() < deadline { usleep(Self.holdRetry) }
+        collect()
+    }
 
-    func endExchange() { _ = channel(.release(mouse: id)) }
+    func endExchange() { _ = channel(.release(mouse: id, holder: holder)) }
 
     func query(_ request: [UInt8]) -> [UInt8]? {
         guard case .answer(let answer) = channel(.query(mouse: id, request: request)) else { return nil }

@@ -221,7 +221,9 @@ final class BluetoothWatcher: NSObject, CBCentralManagerDelegate {
     /// Connected devices that turned out not to be one of these mice
     private var rejected: Set<UUID> = []
 
-    private var hasLooked = false
+    private var looks = 0
+    /// A mouse may be missing from the first look right after another program let go of it
+    private var hasLooked: Bool { looks >= 2 }
 
     /// False while a look for connected mice is still to come or one of them is being attached
     var isSettled: Bool {
@@ -236,6 +238,7 @@ final class BluetoothWatcher: NSObject, CBCentralManagerDelegate {
     }
 
     private static let lookInterval: TimeInterval = 3
+    private static let secondLook: TimeInterval = 0.5
     private static let attachTimeout: TimeInterval = 5
 
     /// macOS asks the user to allow Bluetooth the first time
@@ -253,6 +256,7 @@ final class BluetoothWatcher: NSObject, CBCentralManagerDelegate {
         }
         let timer = DispatchSource.makeTimerSource(queue: queue)
         timer.schedule(deadline: .now(), repeating: Self.lookInterval)
+        queue.asyncAfter(deadline: .now() + Self.secondLook) { [weak self] in self?.look() }
         timer.setEventHandler { [weak self] in self?.look() }
         timer.resume()
         self.timer = timer
@@ -262,7 +266,7 @@ final class BluetoothWatcher: NSObject, CBCentralManagerDelegate {
         guard let central else { return }
         let connected = central.retrieveConnectedPeripherals(withServices: [CBUUID(string: MouseBluetooth.settingsService)])
         rejected.formIntersection(connected.map(\.identifier))
-        defer { hasLooked = true }
+        defer { looks += 1 }
         for peripheral in connected where links[peripheral.identifier] == nil && !rejected.contains(peripheral.identifier) {
             let id = peripheral.identifier
             let link = BluetoothLink(peripheral: peripheral, queue: queue)

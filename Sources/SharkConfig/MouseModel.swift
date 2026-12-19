@@ -56,7 +56,7 @@ final class MouseModel: ObservableObject {
         toolChange?.cancel()
         toolChange = Task { [weak self] in
             try? await Task.sleep(for: .seconds(1))
-            guard !Task.isCancelled, let self, self.canRefresh else { return }
+            guard !Task.isCancelled, let self, self.hasStarted, self.canRefresh else { return }
             self.refresh()
         }
     }
@@ -88,7 +88,24 @@ final class MouseModel: ObservableObject {
     @Published private(set) var hasLog = false
     @Published var dpiDraft: DPIDraft?
 
-    private let monitor = MouseMonitor()
+    static let shared = MouseModel()
+    let monitor = MouseMonitor()
+    private var isServing = false
+    private var hasStarted = false
+    private var serveError: String?
+
+    /// Starts watching for mice and answering the command-line tool. Neither needs the window
+    func serve() {
+        guard !isServing else { return }
+        isServing = true
+        do {
+            try monitor.start()
+            monitor.startBluetooth()
+            bridge.start(answering: monitor) { [weak self] in self?.refreshAfterToolChange() }
+        } catch {
+            serveError = error.localizedDescription
+        }
+    }
     private var mouse: MouseConnection?
     private var readNumber = 0
     /// The model the mouse's identifiers name; a variant carries another model's
@@ -157,6 +174,8 @@ final class MouseModel: ObservableObject {
     /// `demo` shows data captured from a real mouse instead of talking to a mouse
     /// `simulation` talks to a simulated mouse and leaves real ones alone
     func start(demo: Bool, simulation: Simulation? = nil) {
+        guard !hasStarted else { return }
+        hasStarted = true
         if demo {
             isDemo = true
             deviceName = Sample.deviceName
@@ -180,13 +199,10 @@ final class MouseModel: ObservableObject {
             simulate(simulation)
             return
         }
-        do {
-            try monitor.start()
-            monitor.startBluetooth()
-            bridge.start(answering: monitor) { [weak self] in self?.refreshAfterToolChange() }
-        } catch {
-            phase = .failed(error.localizedDescription)
-        }
+        serve()
+        if let serveError { phase = .failed(serveError) }
+        // Mice found while the app ran without its window
+        pickMouse()
     }
 
     /// Uses the mouse the user picked; else one on its cable, then one on Bluetooth, then the dongle

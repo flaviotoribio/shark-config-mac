@@ -2,22 +2,17 @@ import AppKit
 import SwiftUI
 
 @main
-enum Launch {
-    static func main() {
-        if CommandLine.arguments.contains(BridgeHost.helperArgument) { BridgeHost.runHelper() }
-        SharkConfigApp.main()
-    }
-}
-
 struct SharkConfigApp: App {
-    @StateObject private var model = MouseModel()
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
+    @StateObject private var model = MouseModel.shared
     @StateObject private var acceleration = PointerAcceleration()
     private let colorPanelPlacement = ColorPanelPlacement()
     private let colorPanelOpacity = ColorPanelOpacity()
+    static let windowID = "main"
     private static let simulation = Simulation.named(in: CommandLine.arguments)
 
     var body: some Scene {
-        Window(About.appName, id: "main") {
+        Window(About.appName, id: Self.windowID) {
             ContentView()
                 .environmentObject(model)
                 .environmentObject(acceleration)
@@ -34,11 +29,13 @@ struct SharkConfigApp: App {
                 }
         }
         .windowResizability(.contentSize)
+        .launchingWithoutWindow(AppDelegate.isWindowless)
         .commands {
             CommandGroup(replacing: .appInfo) {
                 Button("About \(About.appName)") { About.showPanel() }
                 Button("Check for Updates…") { NSWorkspace.shared.open(About.releases) }
             }
+            CommandGroup(before: .windowArrangement) { MainWindowCommand() }
             CommandGroup(replacing: .help) {
                 Button("Report an Issue…") { NSWorkspace.shared.open(About.issues) }
                 Divider()
@@ -112,5 +109,27 @@ struct SharkConfigApp: App {
                 }
             }
         }
+    }
+}
+
+/// Brings the window back after it was closed, or shows it for the first time when the app
+/// was started without one
+struct MainWindowCommand: View {
+    @Environment(\.openWindow) private var openWindow
+    static let title = About.appName
+
+    var body: some View {
+        Button(Self.title) { openWindow(id: SharkConfigApp.windowID) }
+            .keyboardShortcut("0")
+    }
+}
+
+private extension Scene {
+    /// Before macOS 15 the window is closed as soon as the app has launched instead
+    func launchingWithoutWindow(_ isWindowless: Bool) -> some Scene {
+        if #available(macOS 15, *) {
+            return defaultLaunchBehavior(isWindowless ? .suppressed : .automatic)
+        }
+        return self
     }
 }
